@@ -1,0 +1,407 @@
+-- ==========================================
+-- 1. PROFILES TABLE (Linked to Supabase Auth)
+-- ==========================================
+CREATE TABLE IF NOT EXISTS public.profiles (
+    id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+    full_name TEXT NOT NULL,
+    phone_number TEXT,
+    avatar_url TEXT,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- Enable RLS on profiles
+ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
+
+-- Profiles Policies
+CREATE POLICY "Users can view their own profile" 
+    ON public.profiles FOR SELECT 
+    USING (auth.uid() = id);
+
+CREATE POLICY "Users can update their own profile" 
+    ON public.profiles FOR UPDATE 
+    USING (auth.uid() = id);
+
+-- Trigger to automatically create a profile row on sign-up
+CREATE OR REPLACE FUNCTION public.handle_new_user()
+RETURNS TRIGGER AS $$
+BEGIN
+    INSERT INTO public.profiles (id, full_name, phone_number)
+    VALUES (
+        NEW.id,
+        COALESCE(NEW.raw_user_meta_data->>'full_name', 'SafeCircle User'),
+        NEW.raw_user_meta_data->>'phone_number'
+    );
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER;
+
+CREATE OR REPLACE TRIGGER on_auth_user_created
+    AFTER INSERT ON auth.users
+    FOR EACH ROW EXECUTE FUNCTION public.handle_new_user();
+
+
+-- ==========================================
+-- 2. CIRCLES TABLE (Family Groups)
+-- ==========================================
+CREATE TABLE IF NOT EXISTS public.circles (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    name TEXT NOT NULL,
+    owner_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    invite_code TEXT UNIQUE NOT NULL,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- Enable RLS on circles
+ALTER TABLE public.circles ENABLE ROW LEVEL SECURITY;
+
+
+-- ==========================================
+-- 3. CIRCLE MEMBERS TABLE (Junction Table)
+-- ==========================================
+CREATE TABLE IF NOT EXISTS public.circle_members (
+    circle_id UUID REFERENCES public.circles(id) ON DELETE CASCADE,
+    user_id UUID REFERENCES auth.users(id) ON DELETE CASCADE,
+    role TEXT DEFAULT 'member', -- 'owner' or 'member'
+    joined_at TIMESTAMPTZ DEFAULT NOW(),
+    PRIMARY KEY (circle_id, user_id)
+);
+
+-- Enable RLS on circle_members
+ALTER TABLE public.circle_members ENABLE ROW LEVEL SECURITY;
+
+
+-- ==========================================
+-- 4. RLS POLICIES FOR CIRCLES & MEMBERS
+-- ==========================================
+
+-- Helper function to check if a user is in a specific circle
+CREATE OR REPLACE FUNCTION public.is_member_of_circle(circle_id UUID, user_id UUID)
+RETURNS BOOLEAN AS $$
+BEGIN
+    RETURN EXISTS (
+        SELECT 1 FROM public.circle_members
+        WHERE circle_members.circle_id = $1 AND circle_members.user_id = $2
+    );
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER;
+
+-- Circle SELECT: Users can view circles they belong to
+CREATE POLICY "Members can view their own circles" 
+    ON public.circles FOR SELECT 
+    USING (public.is_member_of_circle(id, auth.uid()));
+
+-- Circle INSERT: Authenticated users can create a new circle
+CREATE POLICY "Authenticated users can create circles" 
+    ON public.circles FOR INSERT 
+    WITH CHECK (auth.uid() = owner_id);
+
+-- Circle Members SELECT: Members can view all other members in their circle
+CREATE POLICY "Members can view co-members in their circle" 
+    ON public.circle_members FOR SELECT 
+    USING (
+        public.is_member_of_circle(circle_id, auth.uid()) OR
+        auth.uid() = user_id
+    );
+
+-- Circle Members INSERT: Users can join a circle
+CREATE POLICY "Users can insert themselves into circle_members" 
+    ON public.circle_members FOR INSERT 
+    WITH CHECK (auth.uid() = user_id);
+
+-- Profiles SELECT Extension: Allow members of the same circle to view each other's profiles
+CREATE POLICY "Circle members can view co-member profiles" 
+    ON public.profiles FOR SELECT 
+    USING (
+        EXISTS (
+            SELECT 1 FROM public.circle_members cm1
+            JOIN public.circle_members cm2 ON cm1.circle_id = cm2.circle_id
+            WHERE cm1.user_id = auth.uid() AND cm2.user_id = public.profiles.id
+        )
+    );
+
+
+-- ==========================================
+-- 5. ENABLE REALTIME ON CIRCLE TABLES
+-- ==========================================
+ALTER PUBLICATION supabase_realtime ADD TABLE public.circles;
+ALTER PUBLICATION supabase_realtime ADD TABLE public.circle_members;
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+-- ==========================================
+-- 1. MEMBER LOCATIONS TABLE
+-- ==========================================
+CREATE TABLE IF NOT EXISTS public.member_locations (
+    user_id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+    circle_id UUID NOT NULL REFERENCES public.circles(id) ON DELETE CASCADE,
+    latitude DOUBLE PRECISION NOT NULL,
+    longitude DOUBLE PRECISION NOT NULL,
+    heading DOUBLE PRECISION DEFAULT 0.0,
+    speed DOUBLE PRECISION DEFAULT 0.0,
+    battery_level INT DEFAULT 100,
+    is_charging BOOLEAN DEFAULT FALSE,
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- Enable Row Level Security
+ALTER TABLE public.member_locations ENABLE ROW LEVEL SECURITY;
+
+-- Security Policy 1: Users can ONLY insert/update THEIR OWN location
+CREATE POLICY "Users can update only their own location"
+    ON public.member_locations FOR ALL
+    USING (auth.uid() = user_id)
+    WITH CHECK (
+        auth.uid() = user_id AND 
+        public.is_member_of_circle(circle_id, auth.uid())
+    );
+
+-- Security Policy 2: Users can ONLY view locations of members in THEIR circle
+CREATE POLICY "Circle members can view co-member locations"
+    ON public.member_locations FOR SELECT
+    USING (public.is_member_of_circle(circle_id, auth.uid()));
+
+-- Enable Realtime for location tracking
+ALTER PUBLICATION supabase_realtime ADD TABLE public.member_locations;
+
+
+
+
+
+
+
+
+
+
+-- 1. Grant basic database permissions to authenticated users
+GRANT USAGE ON SCHEMA public TO authenticated;
+GRANT ALL ON ALL TABLES IN SCHEMA public TO authenticated;
+GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO authenticated;
+
+-- 2. Ensure Row Level Security (RLS) is enabled
+ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.circles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.circle_members ENABLE ROW LEVEL SECURITY;
+
+-- 3. Drop existing restrictive policies (if any) to prevent conflicts
+DROP POLICY IF EXISTS "Users can insert their own profile" ON public.profiles;
+DROP POLICY IF EXISTS "Users can create circles" ON public.circles;
+DROP POLICY IF EXISTS "Users can join circles" ON public.circle_members;
+
+-- 4. Create the specific INSERT policies for authenticated users
+CREATE POLICY "Users can insert their own profile" 
+ON public.profiles FOR INSERT TO authenticated WITH CHECK (auth.uid() = id);
+
+CREATE POLICY "Users can create circles" 
+ON public.circles FOR INSERT TO authenticated WITH CHECK (true);
+
+CREATE POLICY "Users can join circles" 
+ON public.circle_members FOR INSERT TO authenticated WITH CHECK (auth.uid() = user_id);
+
+
+
+-- Allow users to view profiles (needed to see family members' names/roles)
+CREATE POLICY "Users can view all profiles" 
+ON public.profiles FOR SELECT TO authenticated USING (true);
+
+-- Allow users to view circles (needed to fetch circle ID and verify invite codes)
+CREATE POLICY "Users can view all circles" 
+ON public.circles FOR SELECT TO authenticated USING (true);
+
+-- Allow users to view circle members (needed for the real-time family list)
+CREATE POLICY "Users can view all circle members" 
+ON public.circle_members FOR SELECT TO authenticated USING (true);
+-- 1. Add the missing email column
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS email TEXT;
+
+-- 2. Insert the missing profiles
+INSERT INTO public.profiles (id, full_name, email)
+SELECT id, split_part(email, '@', 1), email FROM auth.users
+ON CONFLICT (id) DO UPDATE SET email = EXCLUDED.email;
+
+
+
+
+
+
+
+
+
+-- ==========================================
+-- 1. MEMBER LOCATIONS TABLE (RLS Protected)
+-- ==========================================
+CREATE TABLE IF NOT EXISTS public.member_locations (
+    user_id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+    circle_id UUID NOT NULL REFERENCES public.circles(id) ON DELETE CASCADE,
+    latitude DOUBLE PRECISION NOT NULL,
+    longitude DOUBLE PRECISION NOT NULL,
+    heading DOUBLE PRECISION DEFAULT 0.0,
+    speed DOUBLE PRECISION DEFAULT 0.0,
+    battery_level INT DEFAULT 100,
+    is_charging BOOLEAN DEFAULT FALSE,
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- Enable Row Level Security
+ALTER TABLE public.member_locations ENABLE ROW LEVEL SECURITY;
+
+-- Clean up any existing policies to prevent duplicate errors
+DROP POLICY IF EXISTS "Users can update only their own location" ON public.member_locations;
+DROP POLICY IF EXISTS "Circle members can view co-member locations" ON public.member_locations;
+
+-- Security Policy 1: Users can ONLY insert/update THEIR OWN location inside their circle
+CREATE POLICY "Users can update only their own location"
+    ON public.member_locations FOR ALL
+    USING (auth.uid() = user_id)
+    WITH CHECK (
+        auth.uid() = user_id AND 
+        public.is_member_of_circle(circle_id, auth.uid())
+    );
+
+-- Security Policy 2: Users can ONLY view locations of verified members in THEIR circle
+CREATE POLICY "Circle members can view co-member locations"
+    ON public.member_locations FOR SELECT
+    USING (public.is_member_of_circle(circle_id, auth.uid()));
+
+-- Enable Realtime Stream
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_publication_tables 
+        WHERE pubname = 'supabase_realtime' 
+        AND schemaname = 'public' 
+        AND tablename = 'member_locations'
+    ) THEN
+        ALTER PUBLICATION supabase_realtime ADD TABLE public.member_locations;
+    END IF;
+END $$;
+
+
+
+
+
+
+
+
+
+
+
+-- ==========================================
+-- 1. SAFE ZONES (GEOFENCES) TABLE
+-- ==========================================
+CREATE TABLE IF NOT EXISTS public.safe_zones (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    circle_id UUID NOT NULL REFERENCES public.circles(id) ON DELETE CASCADE,
+    created_by UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL, -- e.g., 'Home', 'College', 'Gym'
+    latitude DOUBLE PRECISION NOT NULL,
+    longitude DOUBLE PRECISION NOT NULL,
+    radius_meters DOUBLE PRECISION DEFAULT 200.0, -- Default 200m geofence radius
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+ALTER TABLE public.safe_zones ENABLE ROW LEVEL SECURITY;
+
+-- RLS: Circle members can view safe zones created for their circle
+CREATE POLICY "Circle members can view safe zones"
+    ON public.safe_zones FOR SELECT
+    USING (public.is_member_of_circle(circle_id, auth.uid()));
+
+-- RLS: Circle members can create safe zones
+CREATE POLICY "Circle members can create safe zones"
+    ON public.safe_zones FOR INSERT
+    WITH CHECK (
+        auth.uid() = created_by AND 
+        public.is_member_of_circle(circle_id, auth.uid())
+    );
+
+
+-- ==========================================
+-- 2. ACTIVE JOURNEYS TABLE
+-- ==========================================
+CREATE TABLE IF NOT EXISTS public.active_journeys (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    circle_id UUID NOT NULL REFERENCES public.circles(id) ON DELETE CASCADE,
+    destination_name TEXT NOT NULL,
+    destination_lat DOUBLE PRECISION NOT NULL,
+    destination_lng DOUBLE PRECISION NOT NULL,
+    expected_arrival_time TIMESTAMPTZ NOT NULL,
+    status TEXT DEFAULT 'active', -- 'active', 'completed', 'overdue'
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+ALTER TABLE public.active_journeys ENABLE ROW LEVEL SECURITY;
+
+-- RLS: Circle members can view active journeys in their circle
+CREATE POLICY "Circle members can view active journeys"
+    ON public.active_journeys FOR SELECT
+    USING (public.is_member_of_circle(circle_id, auth.uid()));
+
+-- RLS: Users can manage their own active journeys
+CREATE POLICY "Users can manage their own active journeys"
+    ON public.active_journeys FOR ALL
+    USING (auth.uid() = user_id)
+    WITH CHECK (
+        auth.uid() = user_id AND 
+        public.is_member_of_circle(circle_id, auth.uid())
+    );
+
+-- Enable Realtime
+ALTER PUBLICATION supabase_realtime ADD TABLE public.safe_zones;
+ALTER PUBLICATION supabase_realtime ADD TABLE public.active_journeys;
+
+-- GRANT Table Permissions
+GRANT ALL ON public.safe_zones TO authenticated;
+GRANT ALL ON public.active_journeys TO authenticated;
+
+-- ==========================================
+-- 3. PG_CRON SCHEDULE FOR OVERDUE JOURNEYS
+-- ==========================================
+-- Requires pg_cron extension to be enabled in Supabase
+-- SELECT cron.schedule('check_overdue_journeys', '* * * * *', $$ UPDATE public.active_journeys SET status = 'overdue' WHERE status = 'active' AND expected_arrival_time < NOW(); $$);
+
+
+ALTER TABLE public.active_journeys 
+ADD COLUMN IF NOT EXISTS completed_at TIMESTAMPTZ;
+
+-- ==========================================
+-- SOS EVENTS TABLE
+-- ==========================================
+CREATE TABLE IF NOT EXISTS public.sos_events (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    circle_id UUID NOT NULL REFERENCES public.circles(id) ON DELETE CASCADE,
+    activation_source TEXT NOT NULL CHECK (activation_source IN ('app', 'home_widget', 'lock_screen')),
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+ALTER TABLE public.sos_events ENABLE ROW LEVEL SECURITY;
+
+-- Circle members can view SOS events
+CREATE POLICY "Circle members can view SOS events"
+    ON public.sos_events FOR SELECT
+    USING (public.is_member_of_circle(circle_id, auth.uid()));
+
+-- Circle members can create SOS events
+CREATE POLICY "Circle members can create SOS events"
+    ON public.sos_events FOR INSERT
+    WITH CHECK (
+        auth.uid() = user_id AND 
+        public.is_member_of_circle(circle_id, auth.uid())
+    );
+
+-- Enable Realtime
+ALTER PUBLICATION supabase_realtime ADD TABLE public.sos_events;
+GRANT ALL ON public.sos_events TO authenticated;

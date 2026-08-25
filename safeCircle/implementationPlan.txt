@@ -1,0 +1,31 @@
+Family Circle Realtime Backend & UI Integration
+This plan outlines the architecture and implementation steps to integrate the Family Circle feature with Supabase and Riverpod.
+
+Proposed Changes
+Data Models
+[NEW] lib/features/family_circle/data/models/circle_model.dart: Model for public.circles (id, name, owner_id, invite_code, created_at).
+[MODIFY] lib/shared/models/user_profile.dart: Add an optional role field to represent the user's role (owner or member) when fetched within the context of a circle.
+Repository
+[NEW] lib/features/family_circle/data/family_circle_repository.dart:
+createCircle(String name): Generates a 6-character alphanumeric code, inserts into circles, and inserts the creator into circle_members as owner.
+joinCircle(String inviteCode): Queries the circle by code and inserts the user into circle_members as member.
+fetchMyCircle(): Retrieves the user's active circle by querying circle_members and joining with circles.
+streamCircleMembers(String circleId): Listens to real-time changes on circle_members and fetches updated profiles data on each change to yield a live stream of members.
+Controllers (State Management)
+[NEW] lib/features/family_circle/presentation/controllers/family_circle_controller.dart:
+Riverpod AsyncNotifier managing the FamilyCircleState.
+States: Unauthenticated (if no user), NoCircle (if user is not in any circle), InCircle(CircleModel, List<UserProfile>).
+Exposes methods createCircle and joinCircle.
+UI Screens
+[NEW] lib/features/family_circle/presentation/screens/circle_overview_screen.dart:
+Empty State: Displays options to "Create Family Circle" or "Join Existing Circle" via dialogs.
+Active State: Displays a header with the Circle Name and tappable Invite Code, followed by a realtime ListView of active members with their roles.
+Open Questions
+Realtime Join Strategy: Since Supabase stream() only returns data from a single table (e.g., circle_members), I plan to use asyncMap to fetch the joined profiles data whenever the circle_members stream emits an event. Does this approach align with your expectations for the real-time member listing?
+Circle Limits: Currently, the logic assumes a user can only be part of one circle at a time. Should we enforce this by checking existing memberships before creating or joining a new circle?
+Verification Plan
+Connect via USB (flutter run).
+Create a new circle and copy the invite code.
+Test joining from a second account/device using the invite code.
+Verify the member list updates automatically on the first device via Supabase Realtime.
+Confirm flutter analyze passes with 0 errors.
