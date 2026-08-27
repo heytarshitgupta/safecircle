@@ -5,6 +5,8 @@ import '../../../family_circle/presentation/controllers/family_circle_controller
 import '../../../journey/data/safe_zone_repository.dart';
 import '../../../journey/data/models/safe_zone_model.dart';
 
+import '../../../journey/services/geofence_service.dart';
+
 final locationRepositoryProvider = Provider<LocationRepository>((ref) {
   return LocationRepository();
 });
@@ -31,7 +33,12 @@ final safeZoneRepositoryProvider = Provider((ref) => SafeZoneRepository());
 final safeZonesProvider = FutureProvider<List<SafeZoneModel>>((ref) async {
   final familyState = ref.watch(familyCircleControllerProvider).value;
   if (familyState is FamilyCircleInCircle) {
-    return ref.read(safeZoneRepositoryProvider).fetchCircleSafeZones(familyState.circle.id);
+    final zones = await ref.read(safeZoneRepositoryProvider).fetchCircleSafeZones(familyState.circle.id);
+    
+    // Sync geofences when zones are loaded
+    await GeofenceService.syncSafeZones(familyState.circle.id, zones);
+    
+    return zones;
   }
   return [];
 });

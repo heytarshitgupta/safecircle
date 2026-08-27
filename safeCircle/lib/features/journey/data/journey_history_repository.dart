@@ -227,5 +227,138 @@ class JourneyHistoryRepository {
   }
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Timeline Models & Fetching
+// ─────────────────────────────────────────────────────────────────────────────
+
+enum TimelineEventType {
+  journeyStarted,
+  journeyCompleted,
+  journeyOverdue,
+  safeZoneEntered,
+  safeZoneExited,
+  sosTriggered,
+  sosResolved,
+}
+
+class TimelineEvent {
+  final DateTime timestamp;
+  final TimelineEventType type;
+  final String title;
+  final String? subtitle;
+
+  TimelineEvent({
+    required this.timestamp,
+    required this.type,
+    required this.title,
+    this.subtitle,
+  });
+}
+
+extension TimelineEventFetch on JourneyHistoryRepository {
+  Future<List<TimelineEvent>> fetchDayTimeline(
+    String userId,
+    String circleId,
+    DateTime date,
+  ) async {
+    final start = DateTime(date.year, date.month, date.day).toUtc().toIso8601String();
+    final end = DateTime(date.year, date.month, date.day + 1).toUtc().toIso8601String();
+
+    final client = SupabaseService.client;
+    final List<TimelineEvent> events = [];
+
+    // 1. Fetch Safe Zone Events
+    try {
+      final szResponse = await client
+          .from('safe_zone_events')
+          .select('event_type, occurred_at, safe_zones(name)')
+          .eq('user_id', userId)
+          .eq('circle_id', circleId)
+          .gte('occurred_at', start)
+          .lt('occurred_at', end);
+
+      for (final row in szResponse as List) {
+        final zoneName = (row['safe_zones'] as Map?)?['name'] as String? ?? 'Safe Zone';
+        final isEntry = row['event_type'] == 'entered';
+        events.add(TimelineEvent(
+          timestamp: DateTime.parse(row['occurred_at']).toLocal(),
+          type: isEntry ? TimelineEventType.safeZoneEntered : TimelineEventType.safeZoneExited,
+          title: isEntry ? 'Arrived at $zoneName' : 'Left $zoneName',
+        ));
+      }
+    } catch (_) {}
+
+    // 2. Fetch Active Journeys (starts and completions)
+    try {
+      final ajResponse = await client
+          .from('active_journeys')
+          .select('destination_name, status, created_at, completed_at, expected_arrival_time')
+          .eq('user_id', userId)
+          .eq('circle_id', circleId)
+          .gte('created_at', start)
+          .lt('created_at', end);
+
+      for (final row in ajResponse as List) {
+        final dest = row['destination_name'] as String;
+        final startDt = DateTime.parse(row['created_at']).toLocal();
+        final status = row['status'] as String;
+        
+        events.add(TimelineEvent(
+          timestamp: startDt,
+          type: TimelineEventType.journeyStarted,
+          title: 'Journey started',
+          subtitle: 'Heading to $dest',
+        ));
+
+        if (row['completed_at'] != null) {
+          final endDt = DateTime.parse(row['completed_at']).toLocal();
+          events.add(TimelineEvent(
+            timestamp: endDt,
+            type: status == 'overdue' ? TimelineEventType.journeyOverdue : TimelineEventType.journeyCompleted,
+            title: status == 'overdue' ? 'Journey overdue' : 'Arrived safely',
+            subtitle: 'Destination: $dest',
+          ));
+        }
+      }
+    } catch (_) {}
+
+    // 3. Fetch SOS Events
+    try {
+      final sosResponse = await client
+          .from('sos_events')
+          .select('created_at, resolved_at')
+          .eq('user_id', userId)
+          .eq('circle_id', circleId)
+          .gte('created_at', start)
+          .lt('created_at', end);
+
+      for (final row in sosResponse as List) {
+        final startDt = DateTime.parse(row['created_at']).toLocal();
+        events.add(TimelineEvent(
+          timestamp: startDt,
+          type: TimelineEventType.sosTriggered,
+          title: 'SOS Triggered',
+          subtitle: 'Emergency alert sent to circle',
+        ));
+
+        if (row['resolved_at'] != null) {
+          final endDt = DateTime.parse(row['resolved_at']).toLocal();
+          events.add(TimelineEvent(
+            timestamp: endDt,
+            type: TimelineEventType.sosResolved,
+            title: 'SOS Resolved',
+            subtitle: 'Marked as safe',
+          ));
+        }
+      }
+    } catch (_) {}
+
+    // Sort chronologically (oldest to newest) or descending. Let's do descending (newest first).
+    events.sort((a, b) => b.timestamp.compareTo(a.timestamp));
+    
+    return events;
+  }
+}
+
 final journeyHistoryRepositoryProvider =
     Provider((ref) => JourneyHistoryRepository());

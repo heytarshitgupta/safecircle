@@ -1,4 +1,6 @@
 import 'dart:math' as math;
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
@@ -601,6 +603,11 @@ class _JourneyHistoryScreenState extends ConsumerState<JourneyHistoryScreen> {
             onMapCreated: (c) {
               _mapController = c;
               _fitMapToPings(_pings);
+            },
+            gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
+              Factory<OneSequenceGestureRecognizer>(
+                () => EagerGestureRecognizer(),
+              ),
             },
             polylines: polylines,
             markers: markers,

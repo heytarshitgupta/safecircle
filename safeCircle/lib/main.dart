@@ -8,6 +8,7 @@ import 'package:flutter_background_service/flutter_background_service.dart';
 import 'core/services/supabase_service.dart';
 import 'core/services/widget_service.dart';
 import 'core/services/lockscreen_sos_service.dart';
+import 'features/journey/services/geofence_service.dart';
 import 'core/theme/app_theme.dart';
 import 'features/splash/presentation/screens/splash_screen.dart';
 
@@ -85,6 +86,13 @@ Future<void> main() async {
     await WidgetService.initialize();
   } catch (e) {
     debugPrint('WidgetService initialization error: $e');
+  }
+
+  // Initialize Native Geofencing
+  try {
+    await GeofenceService.initialize();
+  } catch (e) {
+    debugPrint('GeofenceService initialization error: $e');
   }
 
   // Initialize Lock Screen SOS Guard (restores sticky notification if guard was enabled)
