@@ -68,7 +68,7 @@ class _SosTriggerScreenState extends State<SosTriggerScreen>
   @override
   void initState() {
     super.initState();
-    SosTriggerScreen.activeState = this;
+    SosTriggerScreen._activeState = this;
     WidgetsBinding.instance.addObserver(this);
 
     _pulseController = AnimationController(
@@ -167,8 +167,8 @@ class _SosTriggerScreenState extends State<SosTriggerScreen>
 
   @override
   void dispose() {
-    if (SosTriggerScreen.activeState == this) {
-      SosTriggerScreen.activeState = null;
+    if (SosTriggerScreen._activeState == this) {
+      SosTriggerScreen._activeState = null;
     }
     WidgetsBinding.instance.removeObserver(this);
     _pulseController.dispose();
