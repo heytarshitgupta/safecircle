@@ -10,7 +10,9 @@ class MemberLocationModel {
   final int batteryLevel;
   final bool isCharging;
   final DateTime updatedAt;
-  final UserProfile? profile; // Enriched with profile data
+  
+  final UserProfile? profile
+  ; // Enriched with profile data
 
   const MemberLocationModel({
     required this.userId,
@@ -18,6 +20,7 @@ class MemberLocationModel {
     required this.latitude,
     required this.longitude,
     required this.heading,
+    
     required this.speed,
     required this.batteryLevel,
     required this.isCharging,

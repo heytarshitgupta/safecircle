@@ -1,5 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import '../../../core/services/supabase_service.dart';
@@ -14,12 +17,100 @@ class JourneyRepository {
   final FlutterLocalNotificationsPlugin _notif = FlutterLocalNotificationsPlugin();
 
   Timer? _countdownTimer;
+  StreamSubscription? _supabaseStreamSub;
+
+  final StreamController<ActiveJourneyModel?> _journeyController =
+      StreamController<ActiveJourneyModel?>.broadcast();
+  ActiveJourneyModel? _cachedJourney;
+
+  ActiveJourneyModel? get currentJourney => _cachedJourney;
 
   static final JourneyRepository _instance = JourneyRepository._internal();
   factory JourneyRepository() => _instance;
 
   JourneyRepository._internal() {
     _initNotifications();
+    _initLocalJourney();
+  }
+
+  Future<void> _initLocalJourney() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final savedStr = prefs.getString('active_journey_data');
+      if (savedStr != null) {
+        final data = jsonDecode(savedStr) as Map<String, dynamic>;
+        final journey = ActiveJourneyModel.fromJson(data);
+        if (journey.isActive || journey.isOverdue) {
+          _cachedJourney = journey;
+          _journeyController.add(journey);
+          _startOverdueMonitor(journey);
+        } else {
+          await prefs.remove('active_journey_data');
+        }
+      }
+    } catch (e) {
+      debugPrint('[JourneyRepository] Failed to load persisted journey: $e');
+    }
+
+    _listenToSupabaseJourneys();
+  }
+
+  void _listenToSupabaseJourneys() {
+    final userId = _supabase.auth.currentUser?.id;
+    if (userId == null) return;
+
+    try {
+      _supabaseStreamSub?.cancel();
+      _supabaseStreamSub = _supabase
+          .from('active_journeys')
+          .stream(primaryKey: ['id'])
+          .eq('user_id', userId)
+          .listen(
+        (data) {
+          final active = data
+              .where((d) => d['status'] == 'active' || d['status'] == 'overdue')
+              .toList();
+          if (active.isEmpty) {
+            // Only clear cached if cached journey was from Supabase (not an offline/local-only journey)
+            if (_cachedJourney != null && !_cachedJourney!.id.startsWith('jny_local_')) {
+              _cachedJourney = null;
+              _clearPersistedJourney();
+              _journeyController.add(null);
+            }
+          } else {
+            active.sort((a, b) =>
+                (b['created_at'] as String).compareTo(a['created_at'] as String));
+            final journey = ActiveJourneyModel.fromJson(active.first);
+            _cachedJourney = journey;
+            _persistJourney(journey);
+            _journeyController.add(journey);
+          }
+        },
+        onError: (err) {
+          debugPrint('[JourneyRepository] Supabase stream notice: $err');
+        },
+      );
+    } catch (e) {
+      debugPrint('[JourneyRepository] Supabase stream init notice: $e');
+    }
+  }
+
+  Future<void> _persistJourney(ActiveJourneyModel journey) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('active_journey_data', jsonEncode(journey.toJson()));
+    } catch (e) {
+      debugPrint('[JourneyRepository] Save journey to prefs error: $e');
+    }
+  }
+
+  Future<void> _clearPersistedJourney() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove('active_journey_data');
+    } catch (e) {
+      debugPrint('[JourneyRepository] Clear journey prefs error: $e');
+    }
   }
 
   Future<void> _initNotifications() async {
@@ -60,21 +151,9 @@ class JourneyRepository {
 
   // ── Stream ────────────────────────────────────────────────────────────────
 
-  Stream<ActiveJourneyModel?> streamMyActiveJourney() {
-    final userId = _supabase.auth.currentUser?.id;
-    if (userId == null) return Stream.value(null);
-
-    return _supabase
-        .from('active_journeys')
-        .stream(primaryKey: ['id'])
-        .eq('user_id', userId)
-        .map((data) {
-          final active = data.where((d) => d['status'] == 'active' || d['status'] == 'overdue').toList();
-          if (active.isEmpty) return null;
-          // Return most recent active journey.
-          active.sort((a, b) => (b['created_at'] as String).compareTo(a['created_at'] as String));
-          return ActiveJourneyModel.fromJson(active.first);
-        });
+  Stream<ActiveJourneyModel?> streamMyActiveJourney() async* {
+    yield _cachedJourney;
+    yield* _journeyController.stream;
   }
 
   // ── Start ─────────────────────────────────────────────────────────────────
@@ -86,22 +165,68 @@ class JourneyRepository {
     required double destinationLng,
     required DateTime expectedArrivalTime,
   }) async {
-    final userId = _supabase.auth.currentUser?.id;
-    if (userId == null) throw Exception('Not authenticated');
+    final userId = _supabase.auth.currentUser?.id ?? 'local_user';
+    final fallbackId = 'jny_local_${DateTime.now().millisecondsSinceEpoch}';
 
-    final response = await _supabase.from('active_journeys').insert({
-      'user_id': userId,
-      'circle_id': circleId,
-      'destination_name': destinationName,
-      'destination_lat': destinationLat,
-      'destination_lng': destinationLng,
-      'expected_arrival_time': expectedArrivalTime.toUtc().toIso8601String(),
-      'status': 'active',
-    }).select().single();
+    ActiveJourneyModel journey = ActiveJourneyModel(
+      id: fallbackId,
+      userId: userId,
+      circleId: circleId,
+      destinationName: destinationName,
+      destinationLat: destinationLat,
+      destinationLng: destinationLng,
+      expectedArrivalTime: expectedArrivalTime,
+      status: 'active',
+      createdAt: DateTime.now(),
+    );
 
-    final journey = ActiveJourneyModel.fromJson(response);
+    // Try Supabase insert if logged in
+    if (_supabase.auth.currentUser != null) {
+      try {
+        final Map<String, dynamic> insertPayload = {
+          'user_id': _supabase.auth.currentUser!.id,
+          'destination_name': destinationName,
+          'destination_lat': destinationLat,
+          'destination_lng': destinationLng,
+          'expected_arrival_time': expectedArrivalTime.toUtc().toIso8601String(),
+          'status': 'active',
+        };
+
+        // Only include circle_id if it's a valid UUID
+        final isUuid = RegExp(
+          r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+        ).hasMatch(circleId);
+
+        if (isUuid) {
+          insertPayload['circle_id'] = circleId;
+        }
+
+        final response = await _supabase
+            .from('active_journeys')
+            .insert(insertPayload)
+            .select()
+            .maybeSingle();
+
+        if (response != null) {
+          journey = ActiveJourneyModel.fromJson(response);
+        }
+      } catch (e) {
+        debugPrint('[JourneyRepository] Supabase active_journeys insert error: $e');
+        // Continue with local journey model seamlessly
+      }
+    }
+
+    _cachedJourney = journey;
+    await _persistJourney(journey);
+    _journeyController.add(journey);
+
     _startOverdueMonitor(journey);
-    await _showTrackingNotification(journey);
+    try {
+      await _showTrackingNotification(journey);
+    } catch (e) {
+      debugPrint('[JourneyRepository] Notification display error: $e');
+    }
+
     return journey;
   }
 
@@ -109,11 +234,22 @@ class JourneyRepository {
 
   Future<void> completeJourney(String journeyId) async {
     _countdownTimer?.cancel();
-    await _supabase.from('active_journeys').update({
-      'status': 'completed',
-      'completed_at': DateTime.now().toUtc().toIso8601String(),
-    }).eq('id', journeyId);
-    await _cancelTrackingNotification();
+    _cachedJourney = null;
+    await _clearPersistedJourney();
+    _journeyController.add(null);
+
+    try {
+      await _supabase.from('active_journeys').update({
+        'status': 'completed',
+        'completed_at': DateTime.now().toUtc().toIso8601String(),
+      }).eq('id', journeyId);
+    } catch (e) {
+      debugPrint('[JourneyRepository] Supabase completeJourney error: $e');
+    }
+
+    try {
+      await _cancelTrackingNotification();
+    } catch (_) {}
   }
 
   // ── Notifications ─────────────────────────────────────────────────────────

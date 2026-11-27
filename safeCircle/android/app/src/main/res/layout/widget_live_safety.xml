@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_live_safety_container"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_background"
+    android:orientation="vertical"
+    android:padding="16dp"
+    android:gravity="center">
+
+    <TextView
+        android:id="@+id/title_text"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="Current Area"
+        android:textColor="#FFFFFF"
+        android:textSize="14sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/live_area_name"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="Locating..."
+        android:textColor="#FFFFFF"
+        android:textSize="20sp"
+        android:textStyle="bold"
+        android:layout_marginTop="4dp"
+        android:maxLines="1"
+        android:ellipsize="end" />
+
+    <TextView
+        android:id="@+id/live_risk_status"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="Safe"
+        android:textColor="#A5D6A7"
+        android:textSize="16sp"
+        android:layout_marginTop="4dp" />
+
+    <!-- Big Red SOS Button -->
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:layout_marginTop="12dp">
+        
+        <ImageView
+            android:id="@+id/live_sos_button"
+            android:layout_width="64dp"
+            android:layout_height="64dp"
+            android:layout_gravity="center"
+            android:background="@drawable/sos_button_bg"
+            android:src="@drawable/ic_sos_alert"
+            android:padding="12dp"
+            android:scaleType="centerInside"
+            android:contentDescription="Trigger SOS" />
+    </FrameLayout>
+</LinearLayout>

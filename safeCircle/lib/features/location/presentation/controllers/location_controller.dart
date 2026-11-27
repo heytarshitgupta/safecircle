@@ -6,6 +6,30 @@ import '../../../journey/data/safe_zone_repository.dart';
 import '../../../journey/data/models/safe_zone_model.dart';
 
 import '../../../journey/services/geofence_service.dart';
+import 'package:geolocator/geolocator.dart';
+import '../../data/safe_haven_service.dart';
+
+final safeHavenServiceProvider = Provider((ref) => SafeHavenService());
+
+/// Holds the currently active turn-by-turn safe rescue route to render on map
+class ActiveSafeRouteNotifier extends Notifier<SafeRouteResult?> {
+  @override
+  SafeRouteResult? build() => null;
+
+  void setRoute(SafeRouteResult? route) => state = route;
+  void clear() => state = null;
+}
+
+final activeSafeRouteProvider =
+    NotifierProvider<ActiveSafeRouteNotifier, SafeRouteResult?>(
+  ActiveSafeRouteNotifier.new,
+);
+
+/// Provider to fetch nearest havens dynamically for any position
+final dynamicSafeHavensProvider = FutureProvider.family<List<SafeHaven>, Position>((ref, pos) async {
+  final service = ref.read(safeHavenServiceProvider);
+  return await service.getNearestHavens(pos);
+});
 
 final locationRepositoryProvider = Provider<LocationRepository>((ref) {
   return LocationRepository();

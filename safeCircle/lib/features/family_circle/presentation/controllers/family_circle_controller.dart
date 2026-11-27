@@ -50,65 +50,66 @@ class FamilyCircleController extends AsyncNotifier<FamilyCircleState> {
         return FamilyCircleNoCircle();
       }
 
-      _listenToMembers(circle.id);
       locationService.startTracking(circle.id);
-      
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('active_circle_id', circle.id);
-      
+      _listenToMembers(circle);
       return FamilyCircleInCircle(circle, []);
     } catch (e) {
       return FamilyCircleNoCircle();
     }
   }
 
-  void _listenToMembers(String circleId) {
+  void _listenToMembers(CircleModel circle) {
     _membersSubscription?.cancel();
     final repo = ref.read(familyCircleRepositoryProvider);
-    _membersSubscription = repo.streamCircleMembers(circleId).listen((members) {
-      final currentState = state.value;
-      if (currentState is FamilyCircleInCircle) {
-        state = AsyncData(FamilyCircleInCircle(currentState.circle, members));
-      } else {
-        // Fallback if state hasn't caught up
-        repo.fetchMyCircle().then((circle) {
-          if (circle != null) {
-            state = AsyncData(FamilyCircleInCircle(circle, members));
-          }
-        });
-      }
-    });
+    _membersSubscription = repo.streamCircleMembers(circle.id).listen(
+      (members) {
+        state = AsyncData(FamilyCircleInCircle(circle, members));
+      },
+      onError: (err) {
+        // Log stream error gracefully without crashing the UI
+      },
+    );
   }
 
-  Future<void> createCircle(String name) async {
+  Future<void> createCircle(String name, {String? phoneNumber}) async {
     state = const AsyncLoading();
     final repo = ref.read(familyCircleRepositoryProvider);
     try {
-      final circle = await repo.createCircle(name);
-      _listenToMembers(circle.id);
+      final circle = await repo.createCircle(name, phoneNumber: phoneNumber);
       locationService.startTracking(circle.id);
-      
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('active_circle_id', circle.id);
-      
       state = AsyncData(FamilyCircleInCircle(circle, []));
+      _listenToMembers(circle);
     } catch (e, st) {
       state = AsyncError(e, st);
     }
   }
 
-  Future<void> joinCircle(String inviteCode) async {
+  Future<void> joinCircle(String inviteCode, {String? phoneNumber}) async {
     state = const AsyncLoading();
     final repo = ref.read(familyCircleRepositoryProvider);
     try {
-      final circle = await repo.joinCircle(inviteCode);
-      _listenToMembers(circle.id);
+      final circle = await repo.joinCircle(inviteCode, phoneNumber: phoneNumber);
       locationService.startTracking(circle.id);
-      
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('active_circle_id', circle.id);
-      
       state = AsyncData(FamilyCircleInCircle(circle, []));
+      _listenToMembers(circle);
+    } catch (e, st) {
+      state = AsyncError(e, st);
+    }
+  }
+
+  void resetToNoCircle() {
+    state = AsyncData(FamilyCircleNoCircle());
+  }
+
+  Future<void> deleteCircle(String circleId) async {
+    state = const AsyncLoading();
+    final repo = ref.read(familyCircleRepositoryProvider);
+    try {
+      _membersSubscription?.cancel();
+      _membersSubscription = null;
+      locationService.stopTracking();
+      await repo.deleteCircle(circleId);
+      state = AsyncData(FamilyCircleNoCircle());
     } catch (e, st) {
       state = AsyncError(e, st);
     }

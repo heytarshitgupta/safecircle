@@ -26,8 +26,14 @@ class LocationService {
   _TrackingMode _mode = _TrackingMode.idle;
 
   List<SafeZoneModel> _cachedSafeZones = [];
+  Position? _currentPosition;
   Position? _lastLoggedPosition;
   DateTime? _lastLoggedTime;
+  bool _hasLoggedLowBatteryBeacon = false;
+  bool _hasLoggedCriticalBatteryBeacon = false;
+
+  Position? get lastLoggedPosition => _lastLoggedPosition;
+  Position? get currentPosition => _currentPosition ?? _lastLoggedPosition;
 
   // ── Public API ────────────────────────────────────────────────────────────
 
@@ -40,6 +46,10 @@ class LocationService {
     if (!await _ensurePermission()) return;
 
     try {
+      _currentPosition = await Geolocator.getLastKnownPosition();
+    } catch (_) {}
+
+    try {
       _cachedSafeZones = await _safeZoneRepo.fetchCircleSafeZones(circleId);
     } catch (e) {
       debugPrint('Failed to load safe zones: $e');
@@ -50,11 +60,13 @@ class LocationService {
 
   /// Upgrade to high-accuracy journey tracking and tag pings with [journeyId].
   /// Call immediately after a journey row is created in Supabase.
-  Future<void> startJourneyTracking(String journeyId) async {
+  Future<void> startJourneyTracking(String journeyId, {String? circleId}) async {
     _activeJourneyId = journeyId;
+    if (circleId != null && circleId.isNotEmpty) {
+      _activeCircleId = circleId;
+    }
     _mode = _TrackingMode.journey;
-    // Reset ping throttle so we log a ping immediately at journey start.
-    _lastLoggedPosition = null;
+    // Reset ping throttle so we log a ping immediately at journey start, but keep current position intact
     _lastLoggedTime = null;
     await _restartStream();
     debugPrint('[LocationService] Switched to JOURNEY mode — journeyId: $journeyId');
@@ -150,23 +162,46 @@ class LocationService {
       );
     }
 
-    _positionStream = Geolocator.getPositionStream(
-      locationSettings: locationSettings,
-    ).listen((Position position) async {
-      await _processPosition(position);
-    });
+    try {
+      _positionStream = Geolocator.getPositionStream(
+        locationSettings: locationSettings,
+      ).listen(
+        (Position position) async {
+          await _processPosition(position);
+        },
+        onError: (e) {
+          debugPrint('[LocationService] Stream subscription notice: $e');
+        },
+      );
+    } catch (e) {
+      debugPrint('[LocationService] Custom location stream error: $e, falling back to basic settings');
+      try {
+        _positionStream = Geolocator.getPositionStream(
+          locationSettings: LocationSettings(accuracy: accuracy, distanceFilter: distanceFilter),
+        ).listen(
+          (Position position) async {
+            await _processPosition(position);
+          },
+          onError: (e) => debugPrint('[LocationService] Fallback stream notice: $e'),
+        );
+      } catch (fallbackError) {
+        debugPrint('[LocationService] Fallback stream failed: $fallbackError');
+      }
+    }
   }
 
   Future<void> _processPosition(Position position) async {
-    if (_activeCircleId == null) return;
-    final userId = SupabaseService.client.auth.currentUser?.id;
-    if (userId == null) return;
+    _currentPosition = position;
 
     // Security: drop mocked locations.
     if (position.isMocked) {
       debugPrint('[LocationService] Mock location detected — dropping payload.');
       return;
     }
+
+    if (_activeCircleId == null) return;
+    final userId = SupabaseService.client.auth.currentUser?.id;
+    if (userId == null) return;
 
     try {
       final batteryLevel = await _battery.batteryLevel;
@@ -200,6 +235,20 @@ class LocationService {
         );
         final elapsed = DateTime.now().difference(_lastLoggedTime!);
         shouldLog = distance >= 30.0 || elapsed.inSeconds >= 60;
+      }
+
+      // Feature 2: Low-Battery Emergency Beacon (Last Gasp Alert)
+      if (batteryLevel <= 15 && !_hasLoggedLowBatteryBeacon && !isCharging) {
+        shouldLog = true;
+        _hasLoggedLowBatteryBeacon = true;
+        debugPrint('[LocationService] 🪫 Low Battery Emergency Beacon triggered ($batteryLevel%). Last known location broadcasted.');
+      } else if (batteryLevel <= 5 && !_hasLoggedCriticalBatteryBeacon && !isCharging) {
+        shouldLog = true;
+        _hasLoggedCriticalBatteryBeacon = true;
+        debugPrint('[LocationService] 🚨 Critical Battery Emergency Beacon triggered ($batteryLevel%).');
+      } else if (batteryLevel > 20) {
+        _hasLoggedLowBatteryBeacon = false;
+        _hasLoggedCriticalBatteryBeacon = false;
       }
 
       if (shouldLog) {

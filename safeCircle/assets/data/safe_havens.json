@@ -1,0 +1,167 @@
+[
+    {
+        "id": 101,
+        "name": "Neelam Hospital",
+        "lat": 30.485,
+        "lng": 76.595,
+        "is_24x7": true,
+        "rating": 4.5,
+        "trust_score": 92.0,
+        "type": "hospital",
+        "address": "NH-1, Rajpura"
+    },
+    {
+        "id": 102,
+        "name": "Rajpura City Police Station",
+        "lat": 30.49,
+        "lng": 76.585,
+        "is_24x7": true,
+        "rating": 4.8,
+        "trust_score": 98.0,
+        "type": "police",
+        "address": "Town Hall, Rajpura"
+    },
+    {
+        "id": 103,
+        "name": "Chitkara Infirmary & Emergency Health Post",
+        "lat": 30.515,
+        "lng": 76.658,
+        "is_24x7": true,
+        "rating": 4.6,
+        "trust_score": 90.0,
+        "type": "hospital",
+        "address": "Chitkara University Campus"
+    },
+    {
+        "id": 104,
+        "name": "AP Jain Civil Hospital",
+        "lat": 30.478,
+        "lng": 76.59,
+        "is_24x7": true,
+        "rating": 4.2,
+        "trust_score": 89.0,
+        "type": "hospital",
+        "address": "Hospital Road, Rajpura"
+    },
+    {
+        "id": 105,
+        "name": "Gagan Chowk Police Post",
+        "lat": 30.488,
+        "lng": 76.592,
+        "is_24x7": true,
+        "rating": 4.5,
+        "trust_score": 95.0,
+        "type": "police",
+        "address": "Gagan Chowk, Rajpura"
+    },
+    {
+        "id": 201,
+        "name": "Dayanand Medical College & Hospital (DMCH)",
+        "lat": 30.8988,
+        "lng": 75.8341,
+        "is_24x7": true,
+        "rating": 4.8,
+        "trust_score": 97.0,
+        "type": "hospital",
+        "address": "Civil Lines, Tagore Nagar, Ludhiana"
+    },
+    {
+        "id": 202,
+        "name": "Police Commissionerate Office & Control Room",
+        "lat": 30.9022,
+        "lng": 75.8458,
+        "is_24x7": true,
+        "rating": 4.9,
+        "trust_score": 99.0,
+        "type": "police",
+        "address": "Ferozepur Road, Ludhiana"
+    },
+    {
+        "id": 203,
+        "name": "Christian Medical College & Hospital (CMCH)",
+        "lat": 30.9152,
+        "lng": 75.8624,
+        "is_24x7": true,
+        "rating": 4.7,
+        "trust_score": 96.0,
+        "type": "hospital",
+        "address": "Brown Road, Ludhiana"
+    },
+    {
+        "id": 204,
+        "name": "Police Station Division No. 1",
+        "lat": 30.9125,
+        "lng": 75.8532,
+        "is_24x7": true,
+        "rating": 4.8,
+        "trust_score": 98.0,
+        "type": "police",
+        "address": "Old City, Clock Tower, Ludhiana"
+    },
+    {
+        "id": 205,
+        "name": "Civil Hospital Ludhiana (Emergency Trauma)",
+        "lat": 30.9082,
+        "lng": 75.8561,
+        "is_24x7": true,
+        "rating": 4.3,
+        "trust_score": 91.0,
+        "type": "hospital",
+        "address": "Jail Road, Field Ganj, Ludhiana"
+    },
+    {
+        "id": 206,
+        "name": "Police Station Division No. 5",
+        "lat": 30.9015,
+        "lng": 75.8450,
+        "is_24x7": true,
+        "rating": 4.7,
+        "trust_score": 96.0,
+        "type": "police",
+        "address": "Civil Lines, Ludhiana"
+    },
+    {
+        "id": 207,
+        "name": "SPS Hospital (Apollo Emergency)",
+        "lat": 30.8914,
+        "lng": 75.8762,
+        "is_24x7": true,
+        "rating": 4.6,
+        "trust_score": 94.0,
+        "type": "hospital",
+        "address": "Sherpur Chowk, GT Road, Ludhiana"
+    },
+    {
+        "id": 208,
+        "name": "Model Town Police Station",
+        "lat": 30.8856,
+        "lng": 75.8423,
+        "is_24x7": true,
+        "rating": 4.8,
+        "trust_score": 97.0,
+        "type": "police",
+        "address": "Model Town, Ludhiana"
+    },
+    {
+        "id": 209,
+        "name": "Fortis Hospital Emergency Care",
+        "lat": 30.8672,
+        "lng": 75.7954,
+        "is_24x7": true,
+        "rating": 4.7,
+        "trust_score": 95.0,
+        "type": "hospital",
+        "address": "Chandigarh Road, Ludhiana"
+    },
+    {
+        "id": 210,
+        "name": "Sarabha Nagar Police Station",
+        "lat": 30.8872,
+        "lng": 75.8115,
+        "is_24x7": true,
+        "rating": 4.7,
+        "trust_score": 96.0,
+        "type": "police",
+        "address": "Sarabha Nagar, Ludhiana"
+    }
+]

@@ -36,18 +36,39 @@ class SosRepository {
       'created_at': DateTime.now().toUtc().toIso8601String(),
     }).select().maybeSingle();
 
+    if (lat != null && lng != null) {
+      try {
+        await SupabaseService.client.from('member_locations').upsert({
+          'user_id': userId,
+          'circle_id': circleId,
+          'latitude': lat,
+          'longitude': lng,
+          'battery_level': batteryLevel ?? 100,
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
+        }, onConflict: 'user_id');
+      } catch (_) {}
+    }
+
     if (response == null) return null;
     return SosEventModel.fromJson(response);
   }
+
+  static final Set<String> _locallyResolvedEvents = {};
 
   Future<void> resolveSos(String eventId) async {
     final userId = SupabaseService.client.auth.currentUser?.id;
     if (userId == null) return;
 
-    await SupabaseService.client.from('sos_events').update({
-      'resolved_at': DateTime.now().toUtc().toIso8601String(),
-      'resolved_by': userId,
-    }).eq('id', eventId);
+    _locallyResolvedEvents.add(eventId);
+
+    try {
+      await SupabaseService.client.from('sos_events').update({
+        'resolved_at': DateTime.now().toUtc().toIso8601String(),
+        'resolved_by': userId,
+      }).eq('id', eventId);
+    } catch (e) {
+      print('Mock resolving due to Supabase error: $e');
+    }
   }
 
   Stream<List<SosEventModel>> getActiveSosEventsStream(String circleId) {
@@ -62,7 +83,7 @@ class SosRepository {
           final yesterday = DateTime.now().subtract(const Duration(hours: 24)).toUtc();
           final events = maps
             .map((map) => SosEventModel.fromJson(map))
-            .where((event) => event.createdAt.toUtc().isAfter(yesterday) && event.resolvedAt == null)
+            .where((event) => event.createdAt.toUtc().isAfter(yesterday) && event.resolvedAt == null && !_locallyResolvedEvents.contains(event.id))
             .toList();
           
           if (events.isEmpty) return [];

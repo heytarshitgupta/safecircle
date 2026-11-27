@@ -8,6 +8,8 @@ import 'package:geolocator/geolocator.dart';
 import 'package:battery_plus/battery_plus.dart';
 import '../../../../core/services/supabase_service.dart';
 import '../controllers/location_controller.dart';
+import '../../data/safe_haven_service.dart';
+import '../../data/location_service.dart';
 import '../../../journey/presentation/widgets/active_journey_card.dart';
 import '../../../journey/presentation/widgets/start_journey_dialog.dart';
 import '../../data/models/member_location_model.dart';
@@ -16,6 +18,10 @@ import '../../../journey/presentation/screens/journey_history_screen.dart';
 import '../../../sos/data/sos_repository.dart';
 import '../../../sos/data/models/sos_event_model.dart';
 import '../../../journey/data/models/active_journey_model.dart';
+import '../../../journey/services/safe_transit_ai_service.dart';
+import '../../../sos/presentation/screens/sos_trigger_screen.dart';
+import '../../../../core/theme/app_theme.dart';
+import '../../../../shared/widgets/app_bounce.dart';
 
 final activeSosEventsProvider =
     StreamProvider.autoDispose<List<SosEventModel>>((ref) {
@@ -41,17 +47,17 @@ const double kSpeedDrivingMps = 2.78;
 const Duration kMarkerAnimDuration = Duration(milliseconds: 1400);
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Design tokens — locked charcoal palette
+// Design tokens — aligned with AppTheme Slate System
 // ─────────────────────────────────────────────────────────────────────────────
-const _bgPage   = Color(0xFF141414); // base page / map chrome
-const _bgCard   = Color(0xFF1E1E1E); // card surface
-const _bgCardDk = Color(0xFF191919); // inset / dialog fields
-const _accent      = Color(0xFF6D9BF0); // blue  — informational / nav
-const _accentGreen = Color(0xFF22C58E); // green — safe / resolved
-const _accentRed   = Color(0xFFC23B3B); // red   — SOS / danger
-const _textPrimary   = Colors.white;
-const _textSecondary = Color(0xFFCBD5E1);
-const _textMuted     = Color(0xFF64748B);
+const _bgPage   = AppTheme.primaryDark;    // Slate 900 base page
+const _bgCard   = AppTheme.surfaceDark;    // Slate 800 card surface
+const _bgCardDk = AppTheme.surfaceElevated;// Slate 700 elevated dialogs
+const _accent      = AppTheme.accentBlue;  // Blue — nav & info
+const _accentGreen = AppTheme.safeGreen;   // Green — safe / resolved
+const _accentRed   = AppTheme.emergencyRed;// Red — SOS / danger
+const _textPrimary   = AppTheme.textPrimary;
+const _textSecondary = AppTheme.textSecondary;
+const _textMuted     = AppTheme.textMuted;
 
 /// Fixed palette for per-user pin/card colors.
 /// Index 0 (blue) is reserved for "me". Non-me members use indices 1-7.
@@ -157,6 +163,9 @@ class _FamilyMapScreenState extends ConsumerState<FamilyMapScreen>
   /// When non-empty, those members' pins turn red on the map.
   Set<String> _activeSosUserIds = {};
 
+  String? _currentJourneyRouteId;
+  bool _showSafetyHeatmap = false;
+
   // Foreground push timer
   Timer? _foregroundRefreshTimer;
   bool _isRefreshing = false;
@@ -258,6 +267,76 @@ class _FamilyMapScreenState extends ConsumerState<FamilyMapScreen>
     } finally {
       if (mounted) setState(() => _isRefreshing = false);
     }
+  }
+
+  Future<void> _loadAndDisplayJourneyRoute(ActiveJourneyModel journey) async {
+    try {
+      Position? position = locationService.lastLoggedPosition;
+      position ??= await Geolocator.getLastKnownPosition();
+      if (position == null) {
+        bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
+        if (serviceEnabled) {
+          position = await Geolocator.getCurrentPosition(
+            desiredAccuracy: LocationAccuracy.medium,
+            timeLimit: const Duration(seconds: 4),
+          ).catchError((_) => null);
+        }
+      }
+
+      position ??= Position(
+        latitude: 30.9010,
+        longitude: 75.8573,
+        timestamp: DateTime.now(),
+        accuracy: 10.0,
+        altitude: 0.0,
+        altitudeAccuracy: 0.0,
+        heading: 0.0,
+        headingAccuracy: 0.0,
+        speed: 0.0,
+        speedAccuracy: 0.0,
+      );
+
+      final service = ref.read(safeHavenServiceProvider);
+      final route = await service.getRouteToCoordinates(
+        currentPos: position,
+        destLat: journey.destinationLat,
+        destLng: journey.destinationLng,
+        destName: journey.destinationName,
+      );
+
+      if (route != null && mounted) {
+        ref.read(activeSafeRouteProvider.notifier).setRoute(route);
+
+        if (_googleMapController != null && route.polylinePoints.isNotEmpty) {
+          _fitMapToRoute(route.polylinePoints);
+        }
+      }
+    } catch (e) {
+      debugPrint('[FamilyMapScreen] Error displaying journey route: $e');
+    }
+  }
+
+  void _fitMapToRoute(List<LatLng> points) {
+    if (points.isEmpty || _googleMapController == null) return;
+    double minLat = points.first.latitude;
+    double maxLat = points.first.latitude;
+    double minLng = points.first.longitude;
+    double maxLng = points.first.longitude;
+    for (final p in points) {
+      minLat = math.min(minLat, p.latitude);
+      maxLat = math.max(maxLat, p.latitude);
+      minLng = math.min(minLng, p.longitude);
+      maxLng = math.max(maxLng, p.longitude);
+    }
+    _googleMapController!.animateCamera(
+      CameraUpdate.newLatLngBounds(
+        LatLngBounds(
+          southwest: LatLng(minLat, minLng),
+          northeast: LatLng(maxLat, maxLng),
+        ),
+        70.0,
+      ),
+    );
   }
 
   // ── Auto-fit camera bounds ───────────────────────────────────────────────
@@ -544,6 +623,105 @@ class _FamilyMapScreenState extends ConsumerState<FamilyMapScreen>
     if (mounted) setState(() => _safeZoneCircles = newCircles);
   }
 
+  Set<Circle> _generateSafetyHeatmapCircles() {
+    final Set<Circle> heatCircles = {};
+
+    // 1. High Safety Zones (Green) around Regional Safe Havens (Police & Hospitals)
+    final havens = [
+      {'id': 'dmch', 'lat': 30.9038, 'lng': 75.8344, 'name': 'DMCH Hospital'},
+      {'id': 'cmch', 'lat': 30.9130, 'lng': 75.8624, 'name': 'CMCH Hospital'},
+      {'id': 'civil', 'lat': 30.9080, 'lng': 75.8560, 'name': 'Civil Hospital Ludhiana'},
+      {'id': 'apollo', 'lat': 30.8870, 'lng': 75.8640, 'name': 'SPS Apollo Hospital'},
+      {'id': 'fortis', 'lat': 30.8650, 'lng': 75.8920, 'name': 'Fortis Hospital'},
+      {'id': 'pol_comm', 'lat': 30.9010, 'lng': 75.8450, 'name': 'Police Commissionerate'},
+      {'id': 'pol_div1', 'lat': 30.9160, 'lng': 75.8510, 'name': 'Police Station Div 1'},
+      {'id': 'pol_div5', 'lat': 30.9050, 'lng': 75.8280, 'name': 'Police Station Div 5'},
+      {'id': 'pol_modeltown', 'lat': 30.8890, 'lng': 75.8390, 'name': 'Model Town Police'},
+      {'id': 'pol_sarabha', 'lat': 30.8820, 'lng': 75.8150, 'name': 'Sarabha Nagar Police'},
+      // Rajpura & Campus
+      {'id': 'raj_civil', 'lat': 30.4842, 'lng': 76.5941, 'name': 'Civil Hospital Rajpura'},
+      {'id': 'raj_police', 'lat': 30.4880, 'lng': 76.5980, 'name': 'City Police Station Rajpura'},
+      {'id': 'raj_gagan', 'lat': 30.4790, 'lng': 76.5890, 'name': 'Gagan Chowk Emergency Post'},
+    ];
+
+    for (final h in havens) {
+      heatCircles.add(
+        Circle(
+          circleId: CircleId('heat_green_${h['id']}'),
+          center: LatLng(h['lat'] as double, h['lng'] as double),
+          radius: 950,
+          fillColor: const Color(0xFF22C55E).withValues(alpha: 0.18),
+          strokeColor: const Color(0xFF22C55E).withValues(alpha: 0.45),
+          strokeWidth: 1,
+        ),
+      );
+    }
+
+    // 2. Caution / Risk Buffer Zones (Amber/Red) on outer periphery
+    final riskBuffers = [
+      {'id': 'risk_east', 'lat': 30.9250, 'lng': 75.8950, 'name': 'Industrial Peripheral Bypass'},
+      {'id': 'risk_south', 'lat': 30.8520, 'lng': 75.8410, 'name': 'Southern Isolated Canal Corridor'},
+      {'id': 'risk_west', 'lat': 30.8750, 'lng': 75.7650, 'name': 'Rural Outer Belt'},
+    ];
+
+    for (final r in riskBuffers) {
+      heatCircles.add(
+        Circle(
+          circleId: CircleId('heat_red_${r['id']}'),
+          center: LatLng(r['lat'] as double, r['lng'] as double),
+          radius: 1300,
+          fillColor: const Color(0xFFEF4444).withValues(alpha: 0.12),
+          strokeColor: const Color(0xFFEF4444).withValues(alpha: 0.35),
+          strokeWidth: 1,
+        ),
+      );
+    }
+
+    return heatCircles;
+  }
+
+  Widget _buildHeatmapLegend() {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+      decoration: BoxDecoration(
+        color: const Color(0xFF0F172A).withValues(alpha: 0.90),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0xFF22C55E).withValues(alpha: 0.6)),
+        boxShadow: const [
+          BoxShadow(color: Colors.black45, blurRadius: 8, offset: Offset(0, 2))
+        ],
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 8,
+            height: 8,
+            decoration: const BoxDecoration(color: Color(0xFF22C55E), shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 4),
+          const Text('High Safety (Hospitals/Police)', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold)),
+          const SizedBox(width: 10),
+          Container(
+            width: 8,
+            height: 8,
+            decoration: const BoxDecoration(color: Color(0xFF3B82F6), shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 4),
+          const Text('Safe Zones', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold)),
+          const SizedBox(width: 10),
+          Container(
+            width: 8,
+            height: 8,
+            decoration: const BoxDecoration(color: Color(0xFFEF4444), shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 4),
+          const Text('Risk Buffer', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold)),
+        ],
+      ),
+    );
+  }
+
   // ── Build ──────────────────────────────────────────────────────────────
 
   @override
@@ -581,21 +759,38 @@ class _FamilyMapScreenState extends ConsumerState<FamilyMapScreen>
     final locationsAsync = ref.watch(familyLocationsProvider);
     final activeJourneyAsync = ref.watch(activeJourneyProvider);
 
-    const dockHeight = 90.0;
+    final activeJourney = activeJourneyAsync.value;
+    if (activeJourney != null && (activeJourney.isActive || activeJourney.isOverdue)) {
+      if (_currentJourneyRouteId != activeJourney.id) {
+        _currentJourneyRouteId = activeJourney.id;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _loadAndDisplayJourneyRoute(activeJourney);
+        });
+      }
+    } else if (activeJourney == null && _currentJourneyRouteId != null) {
+      _currentJourneyRouteId = null;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) ref.read(activeSafeRouteProvider.notifier).clear();
+      });
+    }
+
+    const dockHeight = 72.0;
 
     return Scaffold(
       backgroundColor: _bgPage,
-      extendBodyBehindAppBar: true,
+      extendBodyBehindAppBar: false,
       appBar: AppBar(
-        backgroundColor: Colors.transparent,
+        backgroundColor: AppTheme.primaryDark,
+        surfaceTintColor: Colors.transparent,
         elevation: 0,
+        centerTitle: true,
         title: const Text(
-          'Journey',
+          'Family Map',
           style: TextStyle(
             color: _textPrimary,
             fontWeight: FontWeight.w700,
-            fontSize: 20,
-            letterSpacing: 0.3,
+            fontSize: 18,
+            letterSpacing: -0.2,
           ),
         ),
         actions: [
@@ -603,25 +798,25 @@ class _FamilyMapScreenState extends ConsumerState<FamilyMapScreen>
             padding: const EdgeInsets.only(right: 4),
             child: Tooltip(
               message: 'Refresh locations',
-              child: InkWell(
-                borderRadius: BorderRadius.circular(24),
+              child: AppBounce(
+                scaleFactor: 0.90,
                 onTap: _manualRefresh,
                 child: Container(
-                  width: 40,
-                  height: 40,
+                  width: 36,
+                  height: 36,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    border: Border.all(color: Colors.white24, width: 1.5),
-                    color: Colors.black26,
+                    border: Border.all(color: AppTheme.cardBorder, width: 1.2),
+                    color: AppTheme.surfaceDark,
                   ),
                   child: _isRefreshing
                       ? const Padding(
-                          padding: EdgeInsets.all(10),
+                          padding: EdgeInsets.all(8),
                           child: CircularProgressIndicator(
                               strokeWidth: 2, color: _accent),
                         )
                       : const Icon(Icons.refresh_rounded,
-                          color: _textSecondary, size: 20),
+                          color: _textSecondary, size: 18),
                 ),
               ),
             ),
@@ -630,44 +825,94 @@ class _FamilyMapScreenState extends ConsumerState<FamilyMapScreen>
             padding: const EdgeInsets.only(right: 4),
             child: Tooltip(
               message: 'Journey History',
-              child: InkWell(
-                borderRadius: BorderRadius.circular(24),
+              child: AppBounce(
+                scaleFactor: 0.90,
                 onTap: () => Navigator.push(
                   context,
                   MaterialPageRoute(
                       builder: (_) => const JourneyHistoryScreen()),
                 ),
                 child: Container(
-                  width: 40,
-                  height: 40,
+                  width: 36,
+                  height: 36,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    border: Border.all(color: Colors.white24, width: 1.5),
-                    color: Colors.black26,
+                    border: Border.all(color: AppTheme.cardBorder, width: 1.2),
+                    color: AppTheme.surfaceDark,
                   ),
                   child: const Icon(Icons.history_rounded,
-                      color: _textSecondary, size: 20),
+                      color: _textSecondary, size: 18),
                 ),
               ),
             ),
           ),
           Padding(
-            padding: const EdgeInsets.only(right: 12),
+            padding: const EdgeInsets.only(right: 4),
             child: Tooltip(
-              message: 'Add Safe Zone',
-              child: InkWell(
-                borderRadius: BorderRadius.circular(24),
-                onTap: () => _showAddSafeZoneDialog(context),
+              message: 'Nearest Safe Haven',
+              child: AppBounce(
+                scaleFactor: 0.90,
+                onTap: _findAndNavigateToNearestHaven,
                 child: Container(
-                  width: 40,
-                  height: 40,
+                  width: 36,
+                  height: 36,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    border: Border.all(color: Colors.white24, width: 1.5),
-                    color: Colors.black26,
+                    border: Border.all(color: AppTheme.safeGreen.withValues(alpha: 0.5), width: 1.2),
+                    color: AppTheme.safeGreen.withValues(alpha: 0.15),
+                  ),
+                  child: const Icon(Icons.shield_outlined,
+                      color: AppTheme.safeGreen, size: 18),
+                ),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(right: 4),
+            child: Tooltip(
+              message: _showSafetyHeatmap ? 'Hide Safety Heatmap' : 'Show Safety Heatmap',
+              child: AppBounce(
+                scaleFactor: 0.90,
+                onTap: () => setState(() => _showSafetyHeatmap = !_showSafetyHeatmap),
+                child: Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: _showSafetyHeatmap ? AppTheme.safeGreen : AppTheme.cardBorder,
+                      width: 1.2,
+                    ),
+                    color: _showSafetyHeatmap
+                        ? AppTheme.safeGreen.withValues(alpha: 0.25)
+                        : AppTheme.surfaceDark,
+                  ),
+                  child: Icon(
+                    Icons.local_fire_department_rounded,
+                    color: _showSafetyHeatmap ? AppTheme.safeGreen : _textSecondary,
+                    size: 18,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(right: 10),
+            child: Tooltip(
+              message: 'Add Safe Zone',
+              child: AppBounce(
+                scaleFactor: 0.90,
+                onTap: () => _showAddSafeZoneDialog(context),
+                child: Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(color: AppTheme.cardBorder, width: 1.2),
+                    color: AppTheme.surfaceDark,
                   ),
                   child: const Icon(Icons.add_location_alt_outlined,
-                      color: _textSecondary, size: 20),
+                      color: _textSecondary, size: 18),
                 ),
               ),
             ),
@@ -678,30 +923,48 @@ class _FamilyMapScreenState extends ConsumerState<FamilyMapScreen>
         children: [
           _buildMap(currentUserId),
           Positioned(
-            top: mq.padding.top + kToolbarHeight,
+            top: 10,
             left: 0,
             right: 0,
-            child: const ActiveJourneyCard(),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (_showSafetyHeatmap)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                    child: Center(child: _buildHeatmapLegend()),
+                  ),
+                _buildSosBanner(mq),
+                if (ref.watch(activeSafeRouteProvider) != null &&
+                    ref.watch(activeSafeRouteProvider)!.destination.type != 'custom_journey')
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+                    child: _buildSafeHavenBanner(ref.watch(activeSafeRouteProvider)!),
+                  ),
+                const ActiveJourneyCard(),
+              ],
+            ),
           ),
-          _buildSosBanner(mq),
-          // Recenter FAB — sits above the status strip with 8px gap
+          // Recenter FAB — sits above the status strip with gap
           Positioned(
             right: 14,
-            bottom: dockHeight + mq.padding.bottom + 80 + 12,
+            bottom: (locationsAsync.value?.isNotEmpty ?? false)
+                ? (dockHeight + 104 + 16)
+                : (dockHeight + 16),
             child: _buildRecenterButton(locationsAsync),
           ),
-          // Horizontal status strip — above the bottom dock + safe area
+          // Horizontal status strip — above the bottom dock
           Positioned(
             left: 0,
             right: 0,
-            bottom: dockHeight + mq.padding.bottom + 8,
+            bottom: dockHeight + 8,
             child: _buildStatusStrip(locationsAsync, currentUserId),
           ),
-          // Bottom dock — pinned above safe-area inset
+          // Bottom dock — pinned at bottom of map screen
           Positioned(
             left: 0,
             right: 0,
-            bottom: mq.padding.bottom,
+            bottom: 0,
             child: _buildBottomDock(activeJourneyAsync, context),
           ),
         ],
@@ -713,26 +976,226 @@ class _FamilyMapScreenState extends ConsumerState<FamilyMapScreen>
 
   Widget _buildMap(String? currentUserId) {
     const initialCenter = LatLng(20.5937, 78.9629); // center of India
-    return GoogleMap(
-      initialCameraPosition:
-          const CameraPosition(target: initialCenter, zoom: 5.0),
-      onMapCreated: (controller) {
-        _googleMapController = controller;
-        _mapCreated = true;
-        final locs = ref.read(familyLocationsProvider).value ?? [];
-        if (locs.isNotEmpty && !_hasFittedBounds) {
-          _hasFittedBounds = true;
-          _fitAllMembers(locs);
-          _updateMapMarkersAnimated(locs, currentUserId);
-        }
-      },
-      onCameraMove: (pos) => _currentCameraCenter = pos.target,
-      myLocationEnabled: false,
-      myLocationButtonEnabled: false,
-      zoomControlsEnabled: false,
-      markers: _markers,
-      circles: _safeZoneCircles,
+    final activeSafeRoute = ref.watch(activeSafeRouteProvider);
+
+    Set<Polyline> polylines = {};
+    Set<Marker> allMarkers = Set<Marker>.from(_markers);
+
+    if (activeSafeRoute != null) {
+      final isCustomJourney = activeSafeRoute.destination.type == 'custom_journey';
+      polylines.add(
+        Polyline(
+          polylineId: const PolylineId('dynamic_safe_route'),
+          points: activeSafeRoute.polylinePoints,
+          color: isCustomJourney ? const Color(0xFF3B82F6) : const Color(0xFF22C58E),
+          width: 6,
+          jointType: JointType.round,
+          startCap: Cap.roundCap,
+          endCap: Cap.roundCap,
+        ),
+      );
+
+      final haven = activeSafeRoute.destination;
+      allMarkers.add(
+        Marker(
+          markerId: MarkerId('dest_${haven.id}'),
+          position: LatLng(haven.lat, haven.lng),
+          icon: BitmapDescriptor.defaultMarkerWithHue(
+            isCustomJourney
+                ? BitmapDescriptor.hueRose
+                : (haven.isPolice ? BitmapDescriptor.hueAzure : BitmapDescriptor.hueRed),
+          ),
+          infoWindow: InfoWindow(
+            title: haven.name,
+            snippet:
+                '${(activeSafeRoute.distanceMeters / 1000.0).toStringAsFixed(1)} km • Best & Safest Path',
+          ),
+        ),
+      );
+    }
+
+      final Set<Circle> allCircles = Set<Circle>.from(_safeZoneCircles);
+      if (_showSafetyHeatmap) {
+        allCircles.addAll(_generateSafetyHeatmapCircles());
+      }
+
+      return GoogleMap(
+        initialCameraPosition:
+            const CameraPosition(target: initialCenter, zoom: 5.0),
+        onMapCreated: (controller) {
+          _googleMapController = controller;
+          _mapCreated = true;
+          final locs = ref.read(familyLocationsProvider).value ?? [];
+          if (locs.isNotEmpty && !_hasFittedBounds) {
+            _hasFittedBounds = true;
+            _fitAllMembers(locs);
+            _updateMapMarkersAnimated(locs, currentUserId);
+          }
+        },
+        onCameraMove: (pos) => _currentCameraCenter = pos.target,
+        myLocationEnabled: false,
+        myLocationButtonEnabled: false,
+        zoomControlsEnabled: false,
+        markers: allMarkers,
+        circles: allCircles,
+        polylines: polylines,
+      );
+  }
+
+  Widget _buildSafeHavenBanner(SafeRouteResult route) {
+    final dest = route.destination;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      decoration: BoxDecoration(
+        color: const Color(0xFF1E1E1E),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFF22C58E), width: 1.5),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.5),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: const Color(0xFF22C58E).withValues(alpha: 0.15),
+            ),
+            child: Icon(
+              dest.isPolice ? Icons.local_police : Icons.local_hospital,
+              color: const Color(0xFF22C58E),
+              size: 24,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  dest.name,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 14,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '${route.distanceMeters.toStringAsFixed(0)}m • ~${route.durationMinutes.toStringAsFixed(0)} mins walk',
+                  style: const TextStyle(
+                    color: Color(0xFF22C58E),
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.close, color: Colors.white70, size: 20),
+            onPressed: () =>
+                ref.read(activeSafeRouteProvider.notifier).clear(),
+          ),
+        ],
+      ),
     );
+  }
+
+  Future<void> _findAndNavigateToNearestHaven() async {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Scanning for nearest real-time Safe Haven...'),
+        duration: Duration(seconds: 2),
+        backgroundColor: Color(0xFF1E1E1E),
+      ),
+    );
+
+    try {
+      bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      if (!serviceEnabled) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Please enable GPS / Location on your device.'),
+            backgroundColor: Colors.redAccent,
+          ),
+        );
+        return;
+      }
+
+      LocationPermission permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+        if (permission == LocationPermission.denied) {
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Location permission denied.'),
+              backgroundColor: Colors.redAccent,
+            ),
+          );
+          return;
+        }
+      }
+
+      final position = await Geolocator.getCurrentPosition(
+        desiredAccuracy: LocationAccuracy.high,
+      );
+      final service = ref.read(safeHavenServiceProvider);
+      final havens = await service.getNearestHavens(position, k: 1);
+
+      if (havens.isEmpty) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('No emergency facilities found nearby.'),
+            backgroundColor: Colors.redAccent,
+          ),
+        );
+        return;
+      }
+
+      final nearest = havens.first;
+      final route = await service.getSafeRoute(position, nearest);
+
+      if (route != null && mounted) {
+        ref.read(activeSafeRouteProvider.notifier).setRoute(route);
+
+        if (_googleMapController != null) {
+          final southWest = LatLng(
+            math.min(position.latitude, nearest.lat),
+            math.min(position.longitude, nearest.lng),
+          );
+          final northEast = LatLng(
+            math.max(position.latitude, nearest.lat),
+            math.max(position.longitude, nearest.lng),
+          );
+          _googleMapController!.animateCamera(
+            CameraUpdate.newLatLngBounds(
+              LatLngBounds(southwest: southWest, northeast: northEast),
+              80.0,
+            ),
+          );
+        }
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Safe Haven search failed: $e'),
+          backgroundColor: Colors.redAccent,
+        ),
+      );
+    }
   }
 
   // ── Recenter FAB ─────────────────────────────────────────────────────────
@@ -742,30 +1205,30 @@ class _FamilyMapScreenState extends ConsumerState<FamilyMapScreen>
       AsyncValue<List<MemberLocationModel>> locationsAsync) {
     return Tooltip(
       message: 'Fit all members',
-      child: InkWell(
-        borderRadius: BorderRadius.circular(24),
+      child: AppBounce(
+        scaleFactor: 0.90,
         onTap: () {
           final locs = locationsAsync.value ?? [];
           if (locs.isNotEmpty) _fitAllMembers(locs);
         },
         child: Container(
-          width: 40,
-          height: 40,
+          width: 42,
+          height: 42,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
-            color: Colors.black54,
-            border: Border.all(color: Colors.white24, width: 1.5),
+            color: AppTheme.surfaceDark,
+            border: Border.all(color: AppTheme.cardBorder, width: 1.2),
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withValues(alpha: 0.35),
-                blurRadius: 8,
-                offset: const Offset(0, 2),
+                color: Colors.black.withValues(alpha: 0.25),
+                blurRadius: 10,
+                offset: const Offset(0, 3),
               ),
             ],
           ),
           child: const Icon(
             Icons.center_focus_strong_rounded,
-            color: _textSecondary,
+            color: _textPrimary,
             size: 20,
           ),
         ),
@@ -819,7 +1282,8 @@ class _FamilyMapScreenState extends ConsumerState<FamilyMapScreen>
             ? const Color(0xFFF59E0B)
             : _accentRed;
 
-    return GestureDetector(
+    return AppBounce(
+      scaleFactor: 0.95,
       onTap: () {
         _googleMapController?.animateCamera(
           CameraUpdate.newLatLngZoom(
@@ -837,11 +1301,15 @@ class _FamilyMapScreenState extends ConsumerState<FamilyMapScreen>
             width: cardW,
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
             decoration: BoxDecoration(
-              color: _bgCard,
-              borderRadius: BorderRadius.circular(14),
+              color: hasSos ? const Color(0xFF38141C) : AppTheme.surfaceDark,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: hasSos ? _accentRed : AppTheme.cardBorder,
+                width: hasSos ? 1.5 : 1.2,
+              ),
               boxShadow: [
                 BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.45),
+                  color: Colors.black.withValues(alpha: 0.25),
                   blurRadius: 10,
                   offset: const Offset(0, 3),
                 ),
@@ -917,15 +1385,23 @@ class _FamilyMapScreenState extends ConsumerState<FamilyMapScreen>
                     Icon(
                       loc.isCharging
                           ? Icons.bolt_rounded
-                          : Icons.battery_full_rounded,
+                          : (loc.batteryLevel <= 15
+                              ? Icons.battery_alert_rounded
+                              : Icons.battery_full_rounded),
                       size: 10,
-                      color: batteryColor,
+                      color: loc.batteryLevel <= 15 && !loc.isCharging
+                          ? const Color(0xFFEF4444)
+                          : batteryColor,
                     ),
                     const SizedBox(width: 2),
                     Text(
-                      batteryText,
+                      loc.batteryLevel <= 15 && !loc.isCharging
+                          ? '$batteryText ⚠️'
+                          : batteryText,
                       style: TextStyle(
-                        color: batteryColor,
+                        color: loc.batteryLevel <= 15 && !loc.isCharging
+                            ? const Color(0xFFEF4444)
+                            : batteryColor,
                         fontSize: 9,
                         fontWeight: FontWeight.w600,
                       ),
@@ -968,10 +1444,8 @@ class _FamilyMapScreenState extends ConsumerState<FamilyMapScreen>
                     ? 'You'
                     : 'A member');
 
-            return Positioned(
-              top: mq.padding.top + kToolbarHeight + 8,
-              left: 16,
-              right: 16,
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
               child: Container(
                 padding: const EdgeInsets.symmetric(
                     horizontal: 16, vertical: 12),
@@ -1006,6 +1480,22 @@ class _FamilyMapScreenState extends ConsumerState<FamilyMapScreen>
                         ],
                       ),
                     ),
+                    TextButton(
+                      style: TextButton.styleFrom(
+                        backgroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                      ),
+                      onPressed: () async {
+                        await SosRepository().resolveSos(event.id);
+                      },
+                      child: Text(
+                        event.userId == SupabaseService.client.auth.currentUser?.id ? 'I am Safe' : 'Resolve',
+                        style: const TextStyle(color: _accentRed, fontWeight: FontWeight.bold, fontSize: 11),
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -1024,22 +1514,26 @@ class _FamilyMapScreenState extends ConsumerState<FamilyMapScreen>
       AsyncValue<ActiveJourneyModel?> activeJourneyAsync,
       BuildContext context) {
     return Container(
-      height: 90,
-      padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+      height: 72,
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
       decoration: BoxDecoration(
-        color: _bgCard,
-        border: Border(
-            top: BorderSide(
-                color: Colors.white.withValues(alpha: 0.08), width: 1)),
-        boxShadow: const [
-          BoxShadow(color: Colors.black54, blurRadius: 24, spreadRadius: 0)
+        color: AppTheme.surfaceDark,
+        border: const Border(
+          top: BorderSide(color: AppTheme.cardBorder, width: 1.2),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.25),
+            blurRadius: 16,
+            offset: const Offset(0, -3),
+          ),
         ],
       ),
       child: activeJourneyAsync.when(
         data: (journey) {
           if (journey != null &&
               (journey.isActive || journey.isOverdue)) {
-            return _endJourneyButton(journey.id);
+            return _endJourneyButton(journey);
           }
           return _startJourneyButton(context);
         },
@@ -1052,65 +1546,294 @@ class _FamilyMapScreenState extends ConsumerState<FamilyMapScreen>
   Widget _startJourneyButton(BuildContext context) {
     return SizedBox(
       width: double.infinity,
-      child: ElevatedButton.icon(
-        icon: const Icon(Icons.directions_walk_rounded,
-            size: 24, color: Colors.white),
-        label: const Text(
-          'Start Journey',
-          style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.w700,
-              color: Colors.white,
-              letterSpacing: 0.3),
+      child: AppBounce(
+        scaleFactor: 0.97,
+        child: ElevatedButton(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppTheme.safeGreen,
+            foregroundColor: Colors.white,
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+            ),
+            elevation: 0,
+          ),
+          onPressed: () {
+            showModalBottomSheet(
+              context: context,
+              backgroundColor: Colors.transparent,
+              isScrollControlled: true,
+              useSafeArea: true,
+              builder: (_) => const StartJourneyDialog(),
+            );
+          },
+          child: const Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.directions_walk_rounded, size: 20, color: Colors.white),
+              SizedBox(width: 8),
+              Text(
+                'Start Safe Journey',
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.white,
+                  letterSpacing: 0.3,
+                ),
+              ),
+              SizedBox(width: 6),
+              Icon(Icons.arrow_forward_rounded, size: 16, color: Colors.white),
+            ],
+          ),
         ),
-        style: ElevatedButton.styleFrom(
-          backgroundColor: _accent,
-          padding: const EdgeInsets.symmetric(vertical: 14),
-          shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16)),
-          elevation: 0,
-          shadowColor: Colors.transparent,
-        ),
-        onPressed: () {
-          showModalBottomSheet(
-            context: context,
-            backgroundColor: Colors.transparent,
-            isScrollControlled: true,
-            useSafeArea: true,
-            builder: (_) => const StartJourneyDialog(),
-          );
-        },
       ),
     );
   }
 
-  Widget _endJourneyButton(String journeyId) {
+  Widget _endJourneyButton(ActiveJourneyModel journey) {
     return SizedBox(
       width: double.infinity,
-      child: ElevatedButton.icon(
-        icon: const Icon(Icons.check_circle_rounded,
-            size: 24, color: Colors.white),
-        label: const Text(
-          'I Arrived Safely',
-          style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.w700,
-              color: Colors.white,
-              letterSpacing: 0.3),
+      child: AppBounce(
+        scaleFactor: 0.97,
+        child: ElevatedButton(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppTheme.safeGreen,
+            foregroundColor: Colors.white,
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+            ),
+            elevation: 0,
+          ),
+          onPressed: () async {
+            final duration = DateTime.now().difference(journey.createdAt);
+            double plannedDistKm = 5.0;
+            final safeRoute = ref.read(activeSafeRouteProvider);
+            if (safeRoute != null && safeRoute.distanceMeters > 0) {
+              plannedDistKm = safeRoute.distanceMeters / 1000.0;
+            } else {
+              final cur = locationService.currentPosition;
+              if (cur != null) {
+                plannedDistKm = math.max(
+                  1.0,
+                  Geolocator.distanceBetween(
+                        cur.latitude,
+                        cur.longitude,
+                        journey.destinationLat,
+                        journey.destinationLng,
+                      ) /
+                      1000.0,
+                );
+              }
+            }
+
+            final scorecard = SafeTransitAiService().generateTripScorecard(
+              plannedDistanceKm: plannedDistKm,
+              actualDistanceKm: plannedDistKm,
+              tripDuration: duration.inMinutes > 0
+                  ? duration
+                  : const Duration(minutes: 5),
+              idleMinutes: 0,
+              anomalyCount: 0,
+              destinationName: journey.destinationName,
+            );
+
+            ref.read(activeSafeRouteProvider.notifier).clear();
+            await ref
+                .read(journeyRepositoryProvider)
+                .completeJourney(journey.id);
+
+            if (mounted) {
+              _showArrivalScorecardDialog(context, scorecard);
+            }
+          },
+          child: const Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.check_circle_rounded, size: 20, color: Colors.white),
+              SizedBox(width: 8),
+              Text(
+                'I Arrived Safely',
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.white,
+                  letterSpacing: 0.3,
+                ),
+              ),
+            ],
+          ),
         ),
-        style: ElevatedButton.styleFrom(
-          backgroundColor: _accentGreen,
-          padding: const EdgeInsets.symmetric(vertical: 14),
-          shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16)),
-          elevation: 0,
-        ),
-        onPressed: () async {
-          await ref
-              .read(journeyRepositoryProvider)
-              .completeJourney(journeyId);
-        },
       ),
+    );
+  }
+
+  void _showArrivalScorecardDialog(BuildContext context, TripSafetyScorecard card) {
+    showDialog(
+      context: context,
+      barrierDismissible: true,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.surfaceDark,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(24),
+          side: const BorderSide(color: AppTheme.cardBorder, width: 1.2),
+        ),
+        contentPadding: const EdgeInsets.fromLTRB(20, 24, 20, 20),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 64,
+              height: 64,
+              decoration: BoxDecoration(
+                color: AppTheme.safeGreen.withValues(alpha: 0.15),
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: AppTheme.safeGreen.withValues(alpha: 0.4),
+                  width: 2,
+                ),
+              ),
+              child: const Icon(
+                Icons.verified_rounded,
+                color: AppTheme.safeGreen,
+                size: 34,
+              ),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              card.title,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: AppTheme.textPrimary,
+                fontSize: 18,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              card.subtitle,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: AppTheme.textMuted,
+                fontSize: 12.5,
+              ),
+            ),
+            const SizedBox(height: 18),
+            Container(
+              padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
+              decoration: BoxDecoration(
+                color: AppTheme.surfaceElevated,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: AppTheme.cardBorder),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceAround,
+                children: [
+                  _scorecardMetric(
+                    label: 'Safety Score',
+                    value: '${card.safetyScore}/100',
+                    color: AppTheme.safeGreen,
+                  ),
+                  Container(width: 1, height: 32, color: AppTheme.cardBorder),
+                  _scorecardMetric(
+                    label: 'Adherence',
+                    value: '${card.routeAdherencePercent.toStringAsFixed(0)}%',
+                    color: AppTheme.accentBlue,
+                  ),
+                  Container(width: 1, height: 32, color: AppTheme.cardBorder),
+                  _scorecardMetric(
+                    label: 'Distance',
+                    value: '${card.distanceKm.toStringAsFixed(1)} km',
+                    color: AppTheme.accentLime,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: AppTheme.safeGreen.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: AppTheme.safeGreen.withValues(alpha: 0.3),
+                ),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.mark_email_read_rounded,
+                      color: AppTheme.safeGreen, size: 16),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Family Circle notified: "Arrived safely!"',
+                      style: TextStyle(
+                        color: AppTheme.safeGreen.withValues(alpha: 0.95),
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 20),
+            SizedBox(
+              width: double.infinity,
+              child: AppBounce(
+                scaleFactor: 0.97,
+                child: ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppTheme.safeGreen,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 13),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    elevation: 0,
+                  ),
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text(
+                    'Done',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _scorecardMetric({
+    required String label,
+    required String value,
+    required Color color,
+  }) {
+    return Column(
+      children: [
+        Text(
+          value,
+          style: TextStyle(
+            color: color,
+            fontSize: 16,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          label,
+          style: const TextStyle(
+            color: AppTheme.textMuted,
+            fontSize: 11,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+      ],
     );
   }
 

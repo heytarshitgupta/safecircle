@@ -9,6 +9,8 @@ import '../../../../core/services/supabase_service.dart';
 import '../../../../services/evidence_recorder_service.dart';
 import '../data/models/evidence_item.dart';
 import 'package:share_plus/share_plus.dart';
+import '../../../../core/theme/app_theme.dart';
+import '../../../../shared/widgets/app_bounce.dart';
 
 class EvidenceVaultScreen extends StatefulWidget {
   const EvidenceVaultScreen({super.key});
@@ -229,14 +231,23 @@ class _EvidenceVaultScreenState extends State<EvidenceVaultScreen> {
       }
     }
 
+    final canvasColor = AppTheme.getCanvasColor(context);
+    final textPrimary = AppTheme.getTextPrimary(context);
+
     return Scaffold(
-      backgroundColor: const Color(0xFF141414),
+      backgroundColor: canvasColor,
       appBar: AppBar(
-        backgroundColor: const Color(0xFF141414),
-        title: const Text('Evidence Vault'),
+        backgroundColor: canvasColor,
+        elevation: 0,
+        surfaceTintColor: Colors.transparent,
+        title: Text(
+          'Evidence Vault',
+          style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18, color: textPrimary),
+        ),
+        iconTheme: IconThemeData(color: textPrimary),
         actions: [
           IconButton(
-            icon: const Icon(Icons.privacy_tip_outlined, color: Color(0xFF6D9BF0)),
+            icon: const Icon(Icons.privacy_tip_outlined, color: AppTheme.accentBlue),
             tooltip: 'Request Permissions',
             onPressed: _requestPermissions,
           ),
@@ -252,18 +263,19 @@ class _EvidenceVaultScreenState extends State<EvidenceVaultScreen> {
               Container(
                 padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF1E1E1E),
-                  borderRadius: BorderRadius.circular(14),
+                  color: AppTheme.surfaceDark,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: AppTheme.cardBorder, width: 1.2),
                 ),
-                child: Row(
+                child: const Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Icon(Icons.info_outline_rounded, color: Color(0xFF6D9BF0), size: 20),
-                    const SizedBox(width: 12),
-                    const Expanded(
+                    Icon(Icons.info_outline_rounded, color: AppTheme.accentBlue, size: 20),
+                    SizedBox(width: 12),
+                    Expanded(
                       child: Text(
                         "Your phone's OS will show a green or orange dot indicator at the top of the screen when recording. This is a system security feature and cannot be hidden.",
-                        style: TextStyle(color: Colors.white60, fontSize: 12, height: 1.4),
+                        style: TextStyle(color: AppTheme.textSecondary, fontSize: 12, height: 1.4),
                       ),
                     ),
                   ],
@@ -386,77 +398,94 @@ class _EvidenceVaultScreenState extends State<EvidenceVaultScreen> {
 
     final bool isOwner = item.userId == SupabaseService.client.auth.currentUser?.id;
 
-    return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      decoration: BoxDecoration(
-        color: const Color(0xFF1E1E1E),
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(14),
-          onTap: () => _playItem(item),
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      width: 40,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: badgeColor.withValues(alpha: 0.15),
-                      ),
-                      child: Icon(typeIcon, color: badgeColor, size: 20),
-                    ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            typeLabel,
-                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            '$displayTime • ${item.formattedSize}',
-                            style: const TextStyle(color: Colors.white60, fontSize: 13),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                      decoration: BoxDecoration(color: const Color(0xFF141414), borderRadius: BorderRadius.circular(20)),
-                      child: Text(
-                        item.formattedDuration,
-                        style: const TextStyle(color: Colors.white70, fontWeight: FontWeight.bold, fontSize: 12),
-                      ),
-                    ),
-                  ],
-                ),
-                if (isOwner) ...[
-                  const SizedBox(height: 12),
+    return AppBounce(
+      scaleFactor: 0.98,
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 12),
+        decoration: BoxDecoration(
+          color: AppTheme.surfaceDark,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: AppTheme.cardBorder, width: 1.2),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.2),
+              blurRadius: 8,
+              offset: const Offset(0, 2),
+            ),
+          ],
+        ),
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(16),
+            onTap: () => _playItem(item),
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                children: [
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
                     children: [
-                      GestureDetector(
-                        onTap: () => _exportItem(item),
-                        child: const Icon(Icons.download_rounded, color: Color(0xFF6D9BF0), size: 22),
+                      Container(
+                        width: 40,
+                        height: 40,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: badgeColor.withValues(alpha: 0.15),
+                        ),
+                        child: Icon(typeIcon, color: badgeColor, size: 20),
                       ),
-                      const SizedBox(width: 24),
-                      GestureDetector(
-                        onTap: () => _deleteItem(item),
-                        child: const Icon(Icons.delete_outline, color: Color(0xFFC23B3B), size: 22),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              typeLabel,
+                              style: const TextStyle(color: AppTheme.textPrimary, fontWeight: FontWeight.bold, fontSize: 15),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              '$displayTime • ${item.formattedSize}',
+                              style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: AppTheme.primaryDark,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: AppTheme.cardBorder, width: 1.0),
+                        ),
+                        child: Text(
+                          item.formattedDuration,
+                          style: const TextStyle(color: AppTheme.textSecondary, fontWeight: FontWeight.bold, fontSize: 12),
+                        ),
                       ),
                     ],
                   ),
-                ]
-              ],
+                  if (isOwner) ...[
+                    const SizedBox(height: 12),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        AppBounce(
+                          scaleFactor: 0.88,
+                          onTap: () => _exportItem(item),
+                          child: const Icon(Icons.download_rounded, color: AppTheme.accentBlue, size: 22),
+                        ),
+                        const SizedBox(width: 24),
+                        AppBounce(
+                          scaleFactor: 0.88,
+                          onTap: () => _deleteItem(item),
+                          child: const Icon(Icons.delete_outline, color: AppTheme.emergencyRed, size: 22),
+                        ),
+                      ],
+                    ),
+                  ]
+                ],
+              ),
             ),
           ),
         ),

@@ -1,0 +1,19 @@
+{
+  "model_name": "SafeCircle_Sensor_Impact_Detector",
+  "version": "2.0.0",
+  "thresholds": {
+    "normal_g_max": 1.17,
+    "fall_detection_threshold_g": 2.37,
+    "fall_mean_g": 3.29,
+    "collision_detection_threshold_g": 5.82,
+    "collision_mean_g": 8.01,
+    "immobility_seconds_confirmation": 3.0,
+    "shake_activation_threshold_mps2": 14.0,
+    "shake_required_reversals": 3
+  },
+  "sample_counts": {
+    "total_records": 12000,
+    "fall_events": 1440,
+    "collision_events": 947
+  }
+}

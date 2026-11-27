@@ -11,6 +11,11 @@ import android.os.Vibrator
 import android.widget.RemoteViews
 import es.antonborri.home_widget.HomeWidgetPlugin
 import es.antonborri.home_widget.HomeWidgetProvider
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.os.Handler
+import android.os.Looper
+import androidx.core.app.NotificationCompat
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -59,6 +64,7 @@ class SosWidgetProvider : HomeWidgetProvider() {
                 .putString("last_trigger_time", now)
                 .putLong("last_tap_timestamp_ms", nowMs)
                 .putInt("sos_rapid_tap_count", rapidCount)
+                .putString("live_sos_trigger_payload", "open_details") // Hint for flutter to auto-open
                 .apply()
 
             // 3. Wake up Dart background isolate to perform Supabase insert
@@ -67,6 +73,34 @@ class SosWidgetProvider : HomeWidgetProvider() {
                 data = android.net.Uri.parse("safecircle://sos_trigger")
             }
             context.sendBroadcast(backgroundIntent)
+
+            // 4. Show Native Notification
+            val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val channel = NotificationChannel("live_safety_channel", "Live Safety Widget", NotificationManager.IMPORTANCE_HIGH)
+                notificationManager.createNotificationChannel(channel)
+            }
+            val notification = NotificationCompat.Builder(context, "live_safety_channel")
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setContentTitle("SOS Alert Triggered")
+                .setContentText("Live location shared with your Family Circle.")
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setAutoCancel(true)
+                .build()
+            notificationManager.notify(999, notification)
+
+            // 5. Open MainActivity after 2 seconds
+            Handler(Looper.getMainLooper()).postDelayed({
+                val openAppIntent = Intent(context, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    putExtra("route", "area_details")
+                }
+                try {
+                    context.startActivity(openAppIntent)
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                }
+            }, 2000)
         }
     }
 
@@ -94,8 +128,14 @@ class SosWidgetProvider : HomeWidgetProvider() {
             val views = RemoteViews(context.packageName, layoutId).apply {
                 setImageViewResource(R.id.stealth_trigger_icon, iconRes)
 
-                // Attach the broadcast click intent ONLY to the stealth icon ID
-                setOnClickPendingIntent(R.id.stealth_trigger_icon, getPendingIntent(context))
+                // Attach the broadcast click intent to BOTH icons
+                val sosPendingIntent = getPendingIntent(context)
+                setOnClickPendingIntent(R.id.stealth_trigger_icon, sosPendingIntent)
+                try {
+                    setOnClickPendingIntent(R.id.live_sos_button, sosPendingIntent)
+                } catch (e: Exception) {
+                    // Ignored if this is the weather widget without the button
+                }
 
                 // Standard click on main clock/text area opens app normally WITHOUT triggering SOS
                 val openAppIntent = Intent(context, MainActivity::class.java).apply {

@@ -1,0 +1,212 @@
+{
+    "Gagan Chowk": {
+        "Score": 10.07,
+        "Status": "Caution",
+        "Lighting": 5.2,
+        "Crowd": 263.0,
+        "Incidents": 25.6
+    },
+    "Mohinder Ganj": {
+        "Score": 9.31,
+        "Status": "Caution",
+        "Lighting": 5.9,
+        "Crowd": 257.0,
+        "Incidents": 23.5
+    },
+    "Focal Point": {
+        "Score": 10.61,
+        "Status": "Caution",
+        "Lighting": 5.2,
+        "Crowd": 252.0,
+        "Incidents": 27.1
+    },
+    "Chandigarh Road": {
+        "Score": 9.45,
+        "Status": "Caution",
+        "Lighting": 4.9,
+        "Crowd": 249.0,
+        "Incidents": 23.1
+    },
+    "Ambala Bypass": {
+        "Score": 10.03,
+        "Status": "Caution",
+        "Lighting": 5.4,
+        "Crowd": 242.0,
+        "Incidents": 25.3
+    },
+    "New Grain Market": {
+        "Score": 10.1,
+        "Status": "Caution",
+        "Lighting": 5.3,
+        "Crowd": 245.0,
+        "Incidents": 25.6
+    },
+    "Lakkar Mandi": {
+        "Score": 9.58,
+        "Status": "Caution",
+        "Lighting": 5.7,
+        "Crowd": 255.0,
+        "Incidents": 24.2
+    },
+    "Gobind Colony": {
+        "Score": 9.67,
+        "Status": "Caution",
+        "Lighting": 5.4,
+        "Crowd": 251.0,
+        "Incidents": 24.3
+    },
+    "Dalima Vihar": {
+        "Score": 9.76,
+        "Status": "Caution",
+        "Lighting": 5.3,
+        "Crowd": 245.0,
+        "Incidents": 24.4
+    },
+    "Neelpur": {
+        "Score": 8.94,
+        "Status": "Caution",
+        "Lighting": 5.7,
+        "Crowd": 259.0,
+        "Incidents": 21.9
+    },
+    "Damanheri": {
+        "Score": 9.98,
+        "Status": "Caution",
+        "Lighting": 5.6,
+        "Crowd": 249.0,
+        "Incidents": 25.4
+    },
+    "Kharajpur": {
+        "Score": 9.72,
+        "Status": "Caution",
+        "Lighting": 5.4,
+        "Crowd": 237.0,
+        "Incidents": 24.7
+    },
+    "Sham Nagar": {
+        "Score": 9.6,
+        "Status": "Caution",
+        "Lighting": 5.4,
+        "Crowd": 260.0,
+        "Incidents": 24.0
+    },
+    "Bharat Colony": {
+        "Score": 9.83,
+        "Status": "Caution",
+        "Lighting": 5.7,
+        "Crowd": 264.0,
+        "Incidents": 25.0
+    },
+    "Guru Arjun Dev Colony": {
+        "Score": 9.35,
+        "Status": "Caution",
+        "Lighting": 5.5,
+        "Crowd": 253.0,
+        "Incidents": 23.2
+    },
+    "Shaheed Bhagat Singh Colony": {
+        "Score": 9.6,
+        "Status": "Caution",
+        "Lighting": 5.4,
+        "Crowd": 238.0,
+        "Incidents": 24.1
+    },
+    "Arya Samaj Road": {
+        "Score": 9.51,
+        "Status": "Caution",
+        "Lighting": 5.4,
+        "Crowd": 255.0,
+        "Incidents": 23.5
+    },
+    "Rajpura Township": {
+        "Score": 9.23,
+        "Status": "Caution",
+        "Lighting": 5.4,
+        "Crowd": 254.0,
+        "Incidents": 22.7
+    },
+    "Urban Estate": {
+        "Score": 10.38,
+        "Status": "Caution",
+        "Lighting": 5.5,
+        "Crowd": 257.0,
+        "Incidents": 26.3
+    },
+    "Kanika Garden": {
+        "Score": 9.31,
+        "Status": "Caution",
+        "Lighting": 5.7,
+        "Crowd": 230.0,
+        "Incidents": 23.5
+    },
+    "Amardeep Colony": {
+        "Score": 9.27,
+        "Status": "Caution",
+        "Lighting": 5.4,
+        "Crowd": 252.0,
+        "Incidents": 22.9
+    },
+    "Madhuban Colony": {
+        "Score": 10.01,
+        "Status": "Caution",
+        "Lighting": 6.0,
+        "Crowd": 271.0,
+        "Incidents": 25.8
+    },
+    "Sewak Colony": {
+        "Score": 10.01,
+        "Status": "Caution",
+        "Lighting": 5.7,
+        "Crowd": 251.0,
+        "Incidents": 25.5
+    },
+    "King City": {
+        "Score": 9.84,
+        "Status": "Caution",
+        "Lighting": 5.3,
+        "Crowd": 248.0,
+        "Incidents": 24.9
+    },
+    "Sunder Nagar": {
+        "Score": 8.83,
+        "Status": "Caution",
+        "Lighting": 5.6,
+        "Crowd": 239.0,
+        "Incidents": 21.8
+    },
+    "Gagan Vihar": {
+        "Score": 9.82,
+        "Status": "Caution",
+        "Lighting": 5.7,
+        "Crowd": 254.0,
+        "Incidents": 24.9
+    },
+    "Basant Vihar": {
+        "Score": 9.25,
+        "Status": "Caution",
+        "Lighting": 5.4,
+        "Crowd": 257.0,
+        "Incidents": 22.5
+    },
+    "Deep Nagar": {
+        "Score": 9.46,
+        "Status": "Caution",
+        "Lighting": 5.2,
+        "Crowd": 240.0,
+        "Incidents": 23.3
+    },
+    "Ajit Nagar": {
+        "Score": 10.27,
+        "Status": "Caution",
+        "Lighting": 5.3,
+        "Crowd": 269.0,
+        "Incidents": 25.9
+    },
+    "Chitkara University, Rajpura": {
+        "Score": 2.76,
+        "Status": "Safe",
+        "Lighting": 8.0,
+        "Crowd": 420.0,
+        "Incidents": 3.0
+    }
+}

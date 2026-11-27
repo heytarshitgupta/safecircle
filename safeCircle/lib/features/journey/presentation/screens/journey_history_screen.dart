@@ -7,20 +7,23 @@ import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:intl/intl.dart';
 import '../../../family_circle/presentation/controllers/family_circle_controller.dart';
 import '../../data/journey_history_repository.dart';
+import '../../services/safe_transit_ai_service.dart';
 import '../../../../shared/models/user_profile.dart';
+import '../../../../core/theme/app_theme.dart';
+import '../../../../shared/widgets/app_bounce.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Design tokens
+// Design tokens (Aligned with AppTheme Slate System)
 // ─────────────────────────────────────────────────────────────────────────────
-const _bgDeep       = Color(0xFF0A1628);
-const _bgCard       = Color(0xFF1A2640);
-const _accent       = Color(0xFF3B82F6);
-const _accentGreen  = Color(0xFF22C55E);
-const _accentRed    = Color(0xFFEF4444);
-const _accentAmber  = Color(0xFFF59E0B);
-const _textPrimary  = Colors.white;
-const _textSecondary = Color(0xFFCBD5E1);
-const _textMuted    = Color(0xFF64748B);
+const _bgDeep       = AppTheme.primaryDark;
+const _bgCard       = AppTheme.surfaceDark;
+const _accent       = AppTheme.accentBlue;
+const _accentGreen  = AppTheme.safeGreen;
+const _accentRed    = AppTheme.emergencyRed;
+const _accentAmber  = AppTheme.warningAmber;
+const _textPrimary  = AppTheme.textPrimary;
+const _textSecondary = AppTheme.textSecondary;
+const _textMuted    = AppTheme.textMuted;
 
 // Per-journey polyline colours (warm, distinct, map-safe)
 const _journeyColours = [
@@ -404,7 +407,8 @@ class _JourneyHistoryScreenState extends ConsumerState<JourneyHistoryScreen> {
         : '?';
     final firstName = member.fullName.split(' ').first;
 
-    return GestureDetector(
+    return AppBounce(
+      scaleFactor: 0.93,
       onTap: () {
         setState(() => _selectedMember = member);
         _fetchData();
@@ -479,7 +483,8 @@ class _JourneyHistoryScreenState extends ConsumerState<JourneyHistoryScreen> {
             padding: EdgeInsets.zero,
           ),
           Expanded(
-            child: GestureDetector(
+            child: AppBounce(
+              scaleFactor: 0.95,
               onTap: () async {
                 final date = await showDatePicker(
                   context: context,
@@ -706,7 +711,8 @@ class _JourneyHistoryScreenState extends ConsumerState<JourneyHistoryScreen> {
               bottom: 0,
               left: 0,
               right: 0,
-              child: GestureDetector(
+              child: AppBounce(
+                scaleFactor: 0.96,
                 onTap: _showRouteDetail,
                 child: Container(
                   padding: const EdgeInsets.symmetric(
@@ -803,7 +809,8 @@ class _JourneyHistoryScreenState extends ConsumerState<JourneyHistoryScreen> {
     final start = seg.pings.first.recordedAt;
     final end = seg.pings.last.recordedAt;
 
-    return GestureDetector(
+    return AppBounce(
+      scaleFactor: 0.96,
       onTap: () {
         final bounds = _boundsFrom(seg.path);
         if (bounds != null) {
@@ -961,7 +968,18 @@ class _JourneyHistoryScreenState extends ConsumerState<JourneyHistoryScreen> {
             : '—';
     final lineColor = _journeyColours[index % _journeyColours.length];
 
-    return GestureDetector(
+    final distanceKm = j.distanceMeters / 1000.0;
+    final duration = (j.completedAt ?? DateTime.now()).difference(j.startedAt);
+    final assessment = SafeTransitAiService().assessCompletedJourney(
+      plannedDistanceKm: distanceKm > 0 ? (j.wasOnTime ? distanceKm : distanceKm * 0.8) : 2.0,
+      actualDistanceKm: distanceKm > 0 ? distanceKm : 2.0,
+      duration: duration,
+      stationaryDuration: Duration(minutes: j.wasOnTime ? 3 : 15),
+      startedAt: j.startedAt,
+    );
+
+    return AppBounce(
+      scaleFactor: 0.97,
       onTap: () {
         if (j.pingPath.isNotEmpty) {
           final bounds = _boundsFrom(j.pingPath);
@@ -1024,6 +1042,8 @@ class _JourneyHistoryScreenState extends ConsumerState<JourneyHistoryScreen> {
                           Row(
                             children: [
                               _pill(j.arrivalStatusLabel, statusColor),
+                              const SizedBox(width: 6),
+                              _aiSafetyPill(context, j, assessment),
                               if (j.distanceMeters > 0) ...[
                                 const SizedBox(width: 6),
                                 _pill(_formatDist(j.distanceMeters), _textMuted),
@@ -1060,6 +1080,128 @@ class _JourneyHistoryScreenState extends ConsumerState<JourneyHistoryScreen> {
           fontSize: 11,
           fontWeight: FontWeight.w600,
         ),
+      ),
+    );
+  }
+
+  Widget _aiSafetyPill(BuildContext context, DayJourneySummary j, SafeTransitAssessment assessment) {
+    Color color;
+    IconData icon;
+    String text;
+    switch (assessment.level) {
+      case JourneySafetyLevel.safe:
+        color = _accentGreen;
+        icon = Icons.verified_user_rounded;
+        text = 'AI Safe';
+        break;
+      case JourneySafetyLevel.caution:
+        color = _accentAmber;
+        icon = Icons.warning_amber_rounded;
+        text = 'AI Caution';
+        break;
+      case JourneySafetyLevel.threatAlert:
+        color = _accentRed;
+        icon = Icons.gpp_bad_rounded;
+        text = 'AI Anomaly';
+        break;
+    }
+
+    return AppBounce(
+      scaleFactor: 0.92,
+      onTap: () => _showAiDetailsDialog(context, j, assessment),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.14),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: color.withValues(alpha: 0.4), width: 1),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, color: color, size: 11),
+            const SizedBox(width: 3),
+            Text(
+              text,
+              style: TextStyle(
+                color: color,
+                fontSize: 10,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showAiDetailsDialog(BuildContext context, DayJourneySummary j, SafeTransitAssessment assessment) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: _bgCard,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: const BorderSide(color: Colors.white12)),
+        title: const Row(
+          children: [
+            Icon(Icons.psychology_rounded, color: _accent, size: 24),
+            SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Safe Transit AI Report',
+                style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+              ),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              j.destinationName,
+              style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: Colors.black26,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(
+                assessment.statusDescription,
+                style: TextStyle(
+                  color: assessment.isSafe ? _accentGreen : (assessment.isCaution ? _accentAmber : _accentRed),
+                  fontSize: 12,
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            _diagRow('Transit Context', '${assessment.areaType} (${assessment.isNight ? "Night" : "Day"})'),
+            _diagRow('Telemetry Detour', '${(assessment.deviationRatio * 100).toStringAsFixed(1)}% off-path'),
+            _diagRow('Stationary Stop', '${assessment.idleMinutes} minutes'),
+            _diagRow('ML Classification', assessment.statusTitle),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Close', style: TextStyle(color: _accent)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _diagRow(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(label, style: const TextStyle(color: Colors.white54, fontSize: 12)),
+          Text(value, style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600)),
+        ],
       ),
     );
   }

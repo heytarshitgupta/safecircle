@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SafeCircle</string>
+    <string name="accessibility_service_description">SafeCircle Auto-Dispatcher automatically sends emergency SOS alerts and live location coordinates to your designated family circle on WhatsApp.</string>
+</resources>

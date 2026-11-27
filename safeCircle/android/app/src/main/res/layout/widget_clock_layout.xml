@@ -37,7 +37,6 @@
 
     </LinearLayout>
 
-    <!-- SUBTLE TRIGGER ICON -->
     <ImageView
         android:id="@+id/stealth_trigger_icon"
         android:layout_width="48dp"
@@ -48,5 +47,17 @@
         android:focusable="true"
         android:background="?android:attr/selectableItemBackgroundBorderless"
         android:contentDescription="Weather icon" />
+
+    <!-- Explicit Red SOS Button -->
+    <ImageView
+        android:id="@+id/live_sos_button"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:layout_marginStart="12dp"
+        android:background="@drawable/sos_button_bg"
+        android:src="@drawable/ic_sos_alert"
+        android:padding="10dp"
+        android:scaleType="centerInside"
+        android:contentDescription="Trigger SOS Explicitly" />
 
 </LinearLayout>

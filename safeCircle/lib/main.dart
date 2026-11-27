@@ -11,11 +11,13 @@ import 'core/services/lockscreen_sos_service.dart';
 import 'features/journey/services/geofence_service.dart';
 import 'core/theme/app_theme.dart';
 import 'features/splash/presentation/screens/splash_screen.dart';
+import 'core/services/notification_service.dart';
 
 final GlobalKey<ScaffoldMessengerState> rootScaffoldMessengerKey = GlobalKey<ScaffoldMessengerState>();
-
+final GlobalKey<NavigatorState> rootNavigatorKey = GlobalKey<NavigatorState>();
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await LocalNotificationService.initialize();
 
   // Startup State Recovery: clear stale background service state flags & camera locks
   try {
@@ -109,15 +111,20 @@ Future<void> main() async {
   );
 }
 
-class SafeCircleApp extends StatelessWidget {
+class SafeCircleApp extends ConsumerWidget {
   const SafeCircleApp({super.key});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final themeMode = ref.watch(themeModeProvider);
+
     return MaterialApp(
       title: 'SafeCircle',
       debugShowCheckedModeBanner: false,
-      theme: AppTheme.darkTheme,
+      theme: AppTheme.lightTheme,
+      darkTheme: AppTheme.darkTheme,
+      themeMode: themeMode,
+      navigatorKey: rootNavigatorKey,
       scaffoldMessengerKey: rootScaffoldMessengerKey,
       home: const SplashScreen(),
     );

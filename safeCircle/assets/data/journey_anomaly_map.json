@@ -1,0 +1,26 @@
+{
+    "Urban": {
+        "Avg_Deviation_Score": 0.2847,
+        "Avg_Speed_KMPH": 28.47,
+        "Avg_Trip_Duration": 3420.87,
+        "Avg_Stop_Events": 1.0,
+        "Threat_Rate_Percent": 10.01,
+        "Avg_Risk_Score": 0.4119
+    },
+    "Highway": {
+        "Avg_Deviation_Score": 0.2857,
+        "Avg_Speed_KMPH": 28.52,
+        "Avg_Trip_Duration": 3411.35,
+        "Avg_Stop_Events": 1.0,
+        "Threat_Rate_Percent": 10.02,
+        "Avg_Risk_Score": 0.4123
+    },
+    "Rural": {
+        "Avg_Deviation_Score": 0.2846,
+        "Avg_Speed_KMPH": 28.37,
+        "Avg_Trip_Duration": 3422.66,
+        "Avg_Stop_Events": 0.99,
+        "Threat_Rate_Percent": 9.81,
+        "Avg_Risk_Score": 0.4121
+    }
+}
